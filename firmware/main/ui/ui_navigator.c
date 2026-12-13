@@ -145,6 +145,42 @@ LV_FONT_DECLARE(font_dist_34)
   #define WZ_CLOCK_DATE_H 23
   #define WZ_CLOCK_DATE_X 198
   #define WZ_CLOCK_DATE_Y 189
+  /* Không dẫn đường (C1-b): hàng giờ · thứ ngày ở đỉnh, tốc độ GPS lớn ở giữa,
+     biển giới hạn lớn bên phải, cảnh báo dồn xuống tầng dưới. Hai nút cạnh
+     màn chiếm x0–30 và x290–320 nên nội dung nằm trong x30–298.
+     font_speed_112: "188" rộng ~126 px, "888" ~144 px — vừa 164 px không
+     phải đổi cỡ khi qua mốc 100.
+     Không có cảnh báo thì cụm tốc độ + biển căn giữa phần dưới hàng đỉnh
+     (y30–240); có cảnh báo thì cụm dồn lên để nhường tầng dưới. */
+  #define WZ_IDLE_TOP_X 6
+  #define WZ_IDLE_TOP_Y 2
+  #define WZ_IDLE_DATE_Y 3     /* "CN 22/11" góc trái, ngang hàng với giờ */
+  #define WZ_IDLE_SPEED_X 34
+  #define WZ_IDLE_SPEED_W 164
+  #define WZ_IDLE_SPEED_H 84
+  #define WZ_IDLE_UNIT_GAP 2      /* km/h ngay dưới số */
+  #define WZ_IDLE_SPEED_Y_MID 84  /* 36 + (204 - 84 - 2 - 22) / 2: dưới hàng giờ cao ~32 px */
+  #define WZ_IDLE_SPEED_Y_UP 38  /* dưới hàng giờ (cao ~32 px) */
+  #define WZ_IDLE_LIMIT_D 96
+  #define WZ_IDLE_LIMIT_X 202
+  #define WZ_IDLE_RING_BORDER 7
+  /* Có cảnh báo: biển thu nhỏ lên đầu cột phải, cảnh báo ngay dưới biển;
+     số GPS giữ nguyên cỡ và chỗ. Cột phải x202–298. */
+  #define WZ_IDLE_COL_X 202
+  #define WZ_IDLE_COL_W 96
+  #define WZ_IDLE_SMALL_D 64
+  #define WZ_IDLE_SMALL_X (WZ_IDLE_COL_X + (WZ_IDLE_COL_W - WZ_IDLE_SMALL_D) / 2)
+  #define WZ_IDLE_SMALL_Y 44
+  #define WZ_IDLE_SMALL_BORDER 5
+  #define WZ_IDLE_ALERT_X (WZ_IDLE_COL_X + (WZ_IDLE_COL_W - 44) / 2)
+  #define WZ_IDLE_ALERT_Y 116
+  #define WZ_IDLE_ALERT_DIST_Y 162
+  #define WZ_IDLE_ALERT_NAME_Y 182
+  /* Dải chuyến đang ghi (khi không có cảnh báo): "● 12,4 km · 28p" căn giữa */
+  #define WZ_LIVE_Y 200
+  #define WZ_LIVE_X 40
+  /* Đang dẫn đường: hàng cuối, x128 tới trước đồng hồ (x246). */
+  #define WZ_NAV_LIVE_Y 209
 
 
 #define W DISPLAY_W
@@ -212,6 +248,8 @@ static struct {
     lv_obj_t *turn, *turn_canvas, *exit_badge, *dist;
     lv_obj_t *next_label, *next_icon, *street_cur, *street_next;
     lv_obj_t *big_clock, *big_hh, *big_colon, *big_mm, *big_date;
+    lv_obj_t *idle_top, *idle_hh, *idle_colon, *idle_mm, *idle_date;
+    lv_obj_t *live_dot, *live_trip;
     lv_obj_t *remain_time, *remain_dist;
     lv_obj_t *speed, *speed_bubble;
     lv_obj_t *speed_unit;
@@ -239,6 +277,8 @@ static int local_hour = -1;
 static bool clock_blocked_by_alert = false;
 static char local_time_text[8];
 static char local_date_text[24];
+/* Ngày ngắn cho hàng đỉnh khi không dẫn đường: "CN 22/11". */
+static char local_date_short[16];
 /* Ngày đầy đủ cho màn chờ: "Thứ Hai, 13/10/2026". */
 static char local_date_long[40];
 static ui_link_t link_state = UI_LINK_ADVERTISING;
@@ -246,8 +286,20 @@ static ui_link_t link_state = UI_LINK_ADVERTISING;
 static bool lanes_wide = false;
 /* Dãy làn đang chiếm cột trái (6+ làn) ⇒ tên đường sắp tới dưới mũi tên ẩn. */
 static bool lanes_cover_left = false;
-/* Bố cục Waze khi KHÔNG dẫn đường: đồng hồ lớn thay cột ETA. */
-static bool idle_clock = false;
+/* Bố cục Waze khi KHÔNG dẫn đường: chỉ còn giờ · ngày, tốc độ GPS và biển
+   giới hạn (place_waze_idle). Khởi tạo true vì máy khởi động chưa có chuyến. */
+static bool idle_clock = true;
+/* Chế độ rảnh: dải chuyến đang hiện ⇒ cụm tốc độ + biển dồn lên trên. */
+static bool idle_raised = false;
+/* Chế độ rảnh: đang có cảnh báo ⇒ biển nhỏ ở đầu cột phải, cảnh báo dưới biển. */
+static bool idle_alert = false;
+/* Giới hạn đang hiện — để chọn cỡ chữ biển khi đổi giữa biển lớn/nhỏ. */
+static int idle_limit = 0;
+/* Chuyến đang ghi từ tweak (ui_set_trip_live). */
+static float live_km = -1;
+static int live_mins = -1;
+static uint32_t live_tick = 0;
+#define LIVE_STALE_MS 90000
 /* Dòng dưới cùng đổi chỗ theo bố cục, nên render_info không được
    hardcode toạ độ. */
 static int info_x = 4, info_y = INFO_Y;
@@ -259,6 +311,13 @@ static const palette_t *palette(void)
     /* Chưa biết giờ thì chọn ban đêm: chói mắt nguy hiểm hơn là hơi tối. */
     if (local_hour < 0) return &THEME_NIGHT;
     return (local_hour >= 6 && local_hour < 18) ? &THEME_DAY : &THEME_NIGHT;
+}
+
+#define LIVE_DOT_COLOR 0x30D158  /* xanh lá "đang ghi" */
+
+static void live_dot_opa_cb(void *obj, int32_t v)
+{
+    lv_obj_set_style_bg_opa((lv_obj_t *)obj, (lv_opa_t)v, 0);
 }
 
 static lv_obj_t *label(lv_obj_t *parent, const lv_font_t *font, lv_color_t color)
@@ -418,11 +477,52 @@ static void place_waze(const palette_t *p)
     (void)p;
 }
 
+/* Chế độ rảnh của bố cục Waze, chồng lên place_waze: chỉ dời tốc độ + biển,
+   phần còn lại (rẽ, làn, đường, ETA) bị ẩn trong ui_update. */
+/* Toạ độ dọc của cụm tốc độ + biển: giữa màn, hoặc dồn lên khi có cảnh báo.
+   Tâm biển thẳng hàng với tâm chữ số. */
+static void place_idle_vertical(void)
+{
+    int y = idle_raised && !idle_alert ? WZ_IDLE_SPEED_Y_UP : WZ_IDLE_SPEED_Y_MID;
+    lv_obj_set_y(ui.speed_bubble, y);
+    lv_obj_set_y(ui.speed_unit, y + WZ_IDLE_SPEED_H + WZ_IDLE_UNIT_GAP);
+    if (idle_alert) {
+        lv_obj_set_size(ui.ring, WZ_IDLE_SMALL_D, WZ_IDLE_SMALL_D);
+        lv_obj_set_pos(ui.ring, WZ_IDLE_SMALL_X, WZ_IDLE_SMALL_Y);
+        lv_obj_set_style_border_width(ui.ring, WZ_IDLE_SMALL_BORDER, 0);
+        lv_obj_set_style_text_font(ui.limit, &font_limit_40, 0);
+    } else {
+        lv_obj_set_size(ui.ring, WZ_IDLE_LIMIT_D, WZ_IDLE_LIMIT_D);
+        lv_obj_set_pos(ui.ring, WZ_IDLE_LIMIT_X, y + WZ_IDLE_SPEED_H / 2 - WZ_IDLE_LIMIT_D / 2);
+        lv_obj_set_style_border_width(ui.ring, WZ_IDLE_RING_BORDER, 0);
+        lv_obj_set_style_text_font(ui.limit, idle_limit >= 100 ? &font_circle_62 : &font_circle_70, 0);
+    }
+    lv_obj_center(ui.limit);
+}
+
+static void place_waze_idle(void)
+{
+    lv_obj_set_size(ui.speed_bubble, WZ_IDLE_SPEED_W, WZ_IDLE_SPEED_H);
+    lv_obj_set_x(ui.speed_bubble, WZ_IDLE_SPEED_X);
+    lv_obj_set_style_text_font(ui.speed, &font_speed_112, 0);
+    lv_obj_set_width(ui.speed_unit, WZ_IDLE_SPEED_W);
+    lv_obj_set_x(ui.speed_unit, WZ_IDLE_SPEED_X);
+
+    place_idle_vertical();
+
+    lv_obj_add_flag(ui.divider, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_add_flag(ui.eta_divider, LV_OBJ_FLAG_HIDDEN);
+}
+
 static void place(void)
 {
     const palette_t *p = palette();
-    if (cfg_layout == UI_LAYOUT_WAZE) place_waze(p);
-    else place_band(p);
+    if (cfg_layout == UI_LAYOUT_WAZE) {
+        place_waze(p);
+        if (idle_clock) place_waze_idle();
+    } else {
+        place_band(p);
+    }
 
     lv_obj_set_pos(ui.clock_time_box, WZ_CLOCK_TIME_X, WZ_CLOCK_TIME_Y);
     lv_obj_set_size(ui.clock_time_box, WZ_CLOCK_TIME_W, WZ_CLOCK_TIME_H);
@@ -581,6 +681,59 @@ void ui_create(void)
     lv_obj_add_flag(ui.big_clock, LV_OBJ_FLAG_HIDDEN);
     ui.big_date = label(nav, &font_vn_22, p->dim);
     lv_obj_add_flag(ui.big_date, LV_OBJ_FLAG_HIDDEN);
+    /* Hàng đỉnh khi không dẫn đường: giờ to + đậm CĂN GIỮA (thứ hay nhìn
+       nhất), "CN 22/11" nhỏ ở góc trái. Font số đậm chỉ có chữ số nên ":"
+       vẽ bằng 2 chấm tròn như đồng hồ màn chờ. */
+    ui.idle_top = lv_obj_create(nav);
+    lv_obj_remove_style_all(ui.idle_top);
+    lv_obj_set_size(ui.idle_top, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+    lv_obj_set_flex_flow(ui.idle_top, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(ui.idle_top, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_column(ui.idle_top, 4, 0);
+    lv_obj_remove_flag(ui.idle_top, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_align(ui.idle_top, LV_ALIGN_TOP_MID, 0, WZ_IDLE_TOP_Y);
+    ui.idle_hh = label(ui.idle_top, &font_limit_40, p->speed);
+    ui.idle_colon = lv_obj_create(ui.idle_top);
+    lv_obj_remove_style_all(ui.idle_colon);
+    lv_obj_set_size(ui.idle_colon, 4, LV_SIZE_CONTENT);
+    lv_obj_set_flex_flow(ui.idle_colon, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_style_pad_row(ui.idle_colon, 7, 0);
+    for (int i = 0; i < 2; ++i) {
+        lv_obj_t *dot = lv_obj_create(ui.idle_colon);
+        lv_obj_remove_style_all(dot);
+        lv_obj_set_size(dot, 4, 4);
+        lv_obj_set_style_radius(dot, LV_RADIUS_CIRCLE, 0);
+        lv_obj_set_style_bg_color(dot, p->speed, 0);
+        lv_obj_set_style_bg_opa(dot, LV_OPA_COVER, 0);
+    }
+    ui.idle_mm = label(ui.idle_top, &font_limit_40, p->speed);
+    lv_obj_add_flag(ui.idle_top, LV_OBJ_FLAG_HIDDEN);
+    ui.idle_date = label(nav, &font_vn_22, p->dim);
+    lv_obj_set_pos(ui.idle_date, WZ_IDLE_TOP_X, WZ_IDLE_DATE_Y);
+    lv_obj_add_flag(ui.idle_date, LV_OBJ_FLAG_HIDDEN);
+
+    /* Dải chuyến đang ghi: chấm đỏ kiểu "REC" + km · phút, căn giữa. */
+    ui.live_dot = lv_obj_create(nav);
+    lv_obj_remove_style_all(ui.live_dot);
+    lv_obj_set_size(ui.live_dot, 12, 12);
+    lv_obj_set_style_radius(ui.live_dot, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_bg_color(ui.live_dot, lv_color_hex(LIVE_DOT_COLOR), 0);
+    lv_obj_set_style_bg_opa(ui.live_dot, LV_OPA_COVER, 0);
+    lv_obj_set_pos(ui.live_dot, WZ_LIVE_X, WZ_LIVE_Y + 9);
+    /* Nhấp nháy (thở) liên tục: sáng ↔ mờ, cho biết đang ghi. */
+    lv_anim_t blink;
+    lv_anim_init(&blink);
+    lv_anim_set_var(&blink, ui.live_dot);
+    lv_anim_set_exec_cb(&blink, live_dot_opa_cb);
+    lv_anim_set_values(&blink, LV_OPA_COVER, LV_OPA_10);
+    lv_anim_set_duration(&blink, 700);
+    lv_anim_set_reverse_duration(&blink, 700);
+    lv_anim_set_repeat_count(&blink, LV_ANIM_REPEAT_INFINITE);
+    lv_anim_start(&blink);
+    ui.live_trip = label(nav, &font_vn_26, p->speed);
+    lv_obj_set_pos(ui.live_trip, WZ_LIVE_X + 20, WZ_LIVE_Y);
+    lv_obj_add_flag(ui.live_dot, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_add_flag(ui.live_trip, LV_OBJ_FLAG_HIDDEN);
 
     ui.street_cur = label(nav, &font_vn_16, p->muted);
     lv_label_set_long_mode(ui.street_cur, LV_LABEL_LONG_SCROLL_CIRCULAR);
@@ -709,8 +862,8 @@ void ui_create(void)
     ui_set_link(UI_LINK_ADVERTISING);
     ui_set_wifi_link(UI_WIFI_OFF);
 
-    /* Đăng ký các page; màn ĐẦU TIÊN là CLOCK (không hiện HUD một frame rồi
-       mới phủ CLOCK — ui_create chạy trước vòng render đầu tiên). */
+    /* Đăng ký các page; màn ĐẦU TIÊN là màn dẫn đường (HUD). Đồng hồ vẫn
+       vào được từ Menu. */
     static const ui_page_t clock_page = {
         .name = "clock", .enter = ui_clock_page_enter, .exit = ui_clock_page_exit};
     static const ui_page_t menu_page_def = {
@@ -726,7 +879,7 @@ void ui_create(void)
     static const ui_page_t trip_page_def = {
         .name = "trip", .enter = ui_trip_page_enter, .exit = ui_trip_page_exit};
     ui_router_register_page(UI_SCREEN_TRIP, &trip_page_def);
-    ui_router_boot_screen(UI_SCREEN_CLOCK);
+    ui_router_boot_screen(UI_SCREEN_NAV);
 }
 
 static void apply_palette(void)
@@ -745,6 +898,11 @@ static void apply_palette(void)
     lv_obj_set_style_text_color(ui.big_colon, p->speed, 0);
     lv_obj_set_style_text_color(ui.big_mm, p->speed, 0);
     lv_obj_set_style_text_color(ui.big_date, p->dim, 0);
+    lv_obj_set_style_text_color(ui.idle_hh, p->speed, 0);
+    for (uint32_t i = 0; i < lv_obj_get_child_count(ui.idle_colon); ++i)
+        lv_obj_set_style_bg_color(lv_obj_get_child(ui.idle_colon, i), p->speed, 0);
+    lv_obj_set_style_text_color(ui.idle_mm, p->speed, 0);
+    lv_obj_set_style_text_color(ui.idle_date, p->dim, 0);
     lv_obj_set_style_bg_color(ui.exit_badge, p->speed, 0);
     lv_obj_set_style_text_color(ui.exit_badge, p->bg, 0);
     lv_obj_set_style_border_color(ui.ring, p->ring, 0);
@@ -797,18 +955,20 @@ void ui_set_local_hour(int hour)
 
 static void render_clock_widget(void)
 {
+    /* Không dẫn đường: giờ · thứ ngày ở hàng đỉnh thay cho đồng hồ lớn. */
     bool big = idle_clock && local_time_text[0];
+    lv_obj_add_flag(ui.big_clock, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_add_flag(ui.big_date, LV_OBJ_FLAG_HIDDEN);
     if (big) {
-        /* "HH:MM" → hai nửa cho hai nhãn font số. */
         char hh[3] = {local_time_text[0], local_time_text[1], 0};
-        lv_label_set_text(ui.big_hh, hh);
-        lv_label_set_text(ui.big_mm, local_time_text + 3);
-        lv_label_set_text(ui.big_date, local_date_text);
-        lv_obj_remove_flag(ui.big_clock, LV_OBJ_FLAG_HIDDEN);
-        lv_obj_remove_flag(ui.big_date, LV_OBJ_FLAG_HIDDEN);
+        lv_label_set_text(ui.idle_hh, hh);
+        lv_label_set_text(ui.idle_mm, local_time_text + 3);
+        lv_label_set_text(ui.idle_date, local_date_short);
+        lv_obj_remove_flag(ui.idle_top, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_remove_flag(ui.idle_date, LV_OBJ_FLAG_HIDDEN);
     } else {
-        lv_obj_add_flag(ui.big_clock, LV_OBJ_FLAG_HIDDEN);
-        lv_obj_add_flag(ui.big_date, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(ui.idle_top, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(ui.idle_date, LV_OBJ_FLAG_HIDDEN);
     }
     if (!local_time_text[0] || big) {
         lv_obj_add_flag(ui.clock_time_box, LV_OBJ_FLAG_HIDDEN);
@@ -862,6 +1022,7 @@ void ui_set_local_datetime(int hour, int minute, int wday, int mday, int month, 
         local_time_text[0] = '\0';
         local_date_text[0] = '\0';
         local_date_long[0] = '\0';
+        local_date_short[0] = '\0';
         render_clock_widget();
         render_overlay_clock();
         return;
@@ -891,6 +1052,12 @@ void ui_set_local_datetime(int hour, int minute, int wday, int mday, int month, 
 
     strcpy(local_time_text, time_buf);
     strcpy(local_date_text, date_buf);
+    if (day[0])
+        snprintf(local_date_short, sizeof(local_date_short), "%s %02d/%02d",
+                 day, mday % 100, month % 100);
+    else
+        snprintf(local_date_short, sizeof(local_date_short), "%02d/%02d",
+                 mday % 100, month % 100);
     render_clock_widget();
     render_overlay_clock();
 }
@@ -1012,6 +1179,59 @@ static void render_lanes(const hud_state_t *s)
      vùng cấm vượt > cảnh báo gần > ETA
    Cấm vượt xếp trên vì nó là ràng buộc đang có hiệu lực ngay lúc này, còn cảnh
    báo chỉ là thứ sắp tới. */
+/* 12,4 · 123 — dưới 100 km giữ 1 số lẻ, dấu phẩy kiểu Việt. */
+static void format_km(float km, char *out, size_t size)
+{
+    int tenths = (int)(km * 10 + 0.5f);
+    if (km < 100) snprintf(out, size, "%d,%d", tenths / 10, tenths % 10);
+    else snprintf(out, size, "%d", (int)(km + 0.5f));
+}
+
+/* Dải chuyến đang ghi; chỉ ở màn rảnh, nhường cảnh báo. Trả true nếu đang hiện. */
+static bool render_trip_live(bool room)
+{
+    bool fresh = live_km >= 0 && lv_tick_elaps(live_tick) <= LIVE_STALE_MS;
+    /* Màn rảnh: dải dưới, nhường cảnh báo. Dẫn đường: ô trống bên trái đồng hồ
+       ở hàng cuối (cảnh báo đã có cột riêng ở trên nên không phải nhường). */
+    bool show = fresh && cfg_layout == UI_LAYOUT_WAZE && (!idle_clock || room);
+    if (!show) {
+        lv_obj_add_flag(ui.live_dot, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(ui.live_trip, LV_OBJ_FLAG_HIDDEN);
+        return false;
+    }
+    char km[16], buf[48];
+    format_km(live_km, km, sizeof(km));
+    if (live_mins >= 60)
+        snprintf(buf, sizeof(buf), "%s km · %dh%02d", km, live_mins / 60, live_mins % 60);
+    else if (live_mins >= 0)
+        snprintf(buf, sizeof(buf), "%s km · %dp", km, live_mins);
+    else
+        snprintf(buf, sizeof(buf), "%s km", km);
+    lv_label_set_text(ui.live_trip, buf);
+    if (idle_clock) {
+        /* Căn giữa cả cụm "● 12,4 km · 28p". */
+        lv_obj_set_style_text_font(ui.live_trip, &font_vn_26, 0);
+        lv_obj_update_layout(ui.live_trip);
+        int x0 = (W - (12 + 8 + lv_obj_get_width(ui.live_trip))) / 2;
+        lv_obj_set_pos(ui.live_dot, x0, WZ_LIVE_Y + 9);
+        lv_obj_set_pos(ui.live_trip, x0 + 20, WZ_LIVE_Y);
+    } else {
+        lv_obj_set_style_text_font(ui.live_trip, &font_vn_20, 0);
+        lv_obj_set_pos(ui.live_dot, WZ_STREET_X, WZ_NAV_LIVE_Y + 7);
+        lv_obj_set_pos(ui.live_trip, WZ_STREET_X + 18, WZ_NAV_LIVE_Y);
+    }
+    lv_obj_remove_flag(ui.live_dot, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_remove_flag(ui.live_trip, LV_OBJ_FLAG_HIDDEN);
+    return true;
+}
+
+void ui_set_trip_live(float km, int mins)
+{
+    live_km = km;
+    live_mins = mins;
+    live_tick = lv_tick_get();
+}
+
 static void render_info(const hud_state_t *s)
 {
     const palette_t *p = palette();
@@ -1048,8 +1268,7 @@ static void render_info(const hud_state_t *s)
                    chỉ khi chưa có giờ thì cột trống và bỏ luôn vạch dọc. */
                 lv_obj_add_flag(ui.eta_label, LV_OBJ_FLAG_HIDDEN);
                 lv_obj_add_flag(ui.eta_value, LV_OBJ_FLAG_HIDDEN);
-                if (local_time_text[0]) lv_obj_remove_flag(ui.eta_divider, LV_OBJ_FLAG_HIDDEN);
-                else lv_obj_add_flag(ui.eta_divider, LV_OBJ_FLAG_HIDDEN);
+                lv_obj_add_flag(ui.eta_divider, LV_OBJ_FLAG_HIDDEN);
             }
             /* Phút / km còn lại: hai dòng riêng dưới ETA thay vì dồn một dòng,
                để cả hai đọc được ở cỡ 20. */
@@ -1078,14 +1297,34 @@ static void render_info(const hud_state_t *s)
                 lv_obj_remove_flag(ui.avg_bar, LV_OBJ_FLAG_HIDDEN);
             }
             if (lanes_wide && count > 1) count = 1;
+            /* Màn rảnh: cột phải chỉ đủ 1 cảnh báo (dưới biển nhỏ). */
+            if (idle_clock && count > 1) count = 1;
+            /* Dải chuyến nằm gọn dưới "km/h" — cụm tốc độ + biển giữ nguyên chỗ. */
+            render_trip_live(count == 0);
+            bool raise = false;
+            bool alert = idle_clock && count > 0;
+            if (raise != idle_raised || alert != idle_alert) {
+                idle_raised = raise;
+                idle_alert = alert;
+                if (idle_clock) place_idle_vertical();
+            }
             for (int i = 0; i < count; ++i) {
                 const hud_alert_entry_t *a = &alerts[i];
                 bool large = i == 0;
-                int x = i == 0 ? WZ_ALERT_X : i == 1 ? WZ_ALERT2_X1 : WZ_ALERT2_X2;
-                int y = large ? WZ_ALERT_Y : WZ_ALERT2_Y;
+                /* Không dẫn đường: cột cảnh báo bên phải nhường chỗ cho biển
+                   giới hạn lớn, cảnh báo dồn xuống tầng dưới. */
+                bool idle = idle_clock;
+                /* Màn rảnh chỉ còn 1 cảnh báo (count đã cắt ở trên). */
+                int x = i == 0 ? (idle ? WZ_IDLE_ALERT_X : WZ_ALERT_X)
+                        : i == 1 ? WZ_ALERT2_X1 : WZ_ALERT2_X2;
+                int y = large ? (idle ? WZ_IDLE_ALERT_Y : WZ_ALERT_Y) : WZ_ALERT2_Y;
+                int dist_y = large ? (idle ? WZ_IDLE_ALERT_DIST_Y : WZ_ALERT_DIST_Y)
+                                   : WZ_ALERT2_DIST_Y;
+                int name_y = idle ? WZ_IDLE_ALERT_NAME_Y : WZ_ALERT_NAME_Y;
                 int size = large ? 44 : 26;
-                int text_w = large ? WZ_ALERT_COL_W : WZ_ALERT_COL_W / 2;
-                int text_x = large ? WZ_ALERT_COL_X : x + size / 2 - text_w / 2;
+                int text_w = large ? (idle ? WZ_IDLE_COL_W : WZ_ALERT_COL_W) : WZ_ALERT_COL_W / 2;
+                int text_x = large ? (idle ? WZ_IDLE_COL_X : WZ_ALERT_COL_X)
+                                   : x + size / 2 - text_w / 2;
                 const lv_image_dsc_t *bitmap = hud_alert_bitmap(a->kind,
                     a->has_value ? a->value : -1, a->traffic_severity, large);
                 if (bitmap) {
@@ -1118,7 +1357,7 @@ static void render_info(const hud_state_t *s)
                     snprintf(buf, sizeof(buf), "%d.%dkm", a->distance / 1000, (a->distance % 1000) / 100);
                 else snprintf(buf, sizeof(buf), "%dm", a->distance);
                 lv_obj_t *distance = ui.alert_distances[i];
-                lv_obj_set_pos(distance, text_x, large ? WZ_ALERT_DIST_Y : WZ_ALERT2_DIST_Y);
+                lv_obj_set_pos(distance, text_x, dist_y);
                 lv_obj_set_width(distance, text_w);
                 lv_obj_set_style_text_align(distance, LV_TEXT_ALIGN_CENTER, 0);
                 lv_label_set_long_mode(distance, LV_LABEL_LONG_SCROLL_CIRCULAR);
@@ -1133,7 +1372,7 @@ static void render_info(const hud_state_t *s)
                          && ui_limit_change(s->limit, a->value)[0])
                     snprintf(buf, sizeof(buf), "%s · %s", ui_limit_change(s->limit, a->value), ui_alert_name(a->kind));
                 else snprintf(buf, sizeof(buf), "%s", ui_alert_name(a->kind));
-                lv_obj_set_pos(ui.alert_details[i], text_x, WZ_ALERT_NAME_Y);
+                lv_obj_set_pos(ui.alert_details[i], text_x, name_y);
                 lv_obj_set_width(ui.alert_details[i], text_w);
                 lv_obj_set_style_text_align(ui.alert_details[i], LV_TEXT_ALIGN_CENTER, 0);
                 lv_label_set_text(ui.alert_details[i], buf);
@@ -1249,11 +1488,25 @@ void ui_update(const hud_state_t *s)
     const palette_t *p = palette();
     char buf[32];
 
+    /* Vào/ra chế độ rảnh: đổi bố cục trước khi vẽ số liệu. */
+    bool idle = cfg_layout == UI_LAYOUT_WAZE && !s->nav;
+    if (idle != idle_clock) {
+        idle_clock = idle;
+        place();
+        if (!idle) {
+            lv_obj_remove_flag(ui.street, LV_OBJ_FLAG_HIDDEN);
+            lv_obj_remove_flag(ui.dist, LV_OBJ_FLAG_HIDDEN);
+        }
+        render_clock_widget();
+    }
+
     /* Tốc độ: vượt tốc thì đổi màu chứ không thêm ký hiệu — mắt bắt màu nhanh
        hơn bắt hình khi đang liếc. */
     snprintf(buf, sizeof(buf), "%d", s->speed);
     lv_label_set_text(ui.speed, buf);
-    if (cfg_layout == UI_LAYOUT_WAZE)
+    if (idle_clock)
+        lv_obj_set_style_text_font(ui.speed, &font_speed_112, 0);
+    else if (cfg_layout == UI_LAYOUT_WAZE)
         lv_obj_set_style_text_font(ui.speed, s->speed >= 100 ? &font_circle_54 : &font_circle_70, 0);
     /* §3 nói `over` chỉ bật khi vượt giới hạn CỘNG biên độ dung sai của mod
        (Waze mặc định +5 km/h), nên chạy 61 ở đường 60 vẫn là `over=0`. Trên
@@ -1275,7 +1528,12 @@ void ui_update(const hud_state_t *s)
         lv_label_set_text(ui.limit, buf);
         /* Biển 54 px chỉ vừa 2 chữ số cỡ 40; 100/120 trên cao tốc chuyển sang
            chữ condensed, không thì tràn khỏi vành đỏ. */
-        if (cfg_layout == UI_LAYOUT_WAZE) {
+        if (idle_clock) {
+            idle_limit = s->limit;
+            lv_obj_set_style_text_font(ui.limit, idle_alert ? &font_limit_40
+                                       : s->limit >= 100 ? &font_circle_62 : &font_circle_70, 0);
+            lv_obj_center(ui.limit);
+        } else if (cfg_layout == UI_LAYOUT_WAZE) {
             lv_obj_set_style_text_font(ui.limit, s->limit >= 100 ? &font_dist_34 : &F_LIMIT, 0);
             lv_obj_center(ui.limit);
         }
@@ -1314,7 +1572,6 @@ void ui_update(const hud_state_t *s)
         street = s->street[0] ? s->street : s->street_next;
     else
         street = (s->nav && s->street_next[0]) ? s->street_next : s->street;
-    idle_clock = cfg_layout == UI_LAYOUT_WAZE && !s->nav;
     lv_label_set_long_mode(ui.street, LV_LABEL_LONG_SCROLL_CIRCULAR);
     lv_obj_set_style_text_align(ui.street, LV_TEXT_ALIGN_LEFT, 0);
     lv_label_set_text(ui.street, street);
@@ -1359,5 +1616,14 @@ void ui_update(const hud_state_t *s)
     }
 
     render_info(s);
+
+    /* Rảnh: chỉ giữ giờ · ngày, tốc độ, biển và cảnh báo. */
+    if (idle_clock) {
+        lv_obj_add_flag(ui.street, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(ui.dist, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(ui.lanes, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(ui.divider, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(ui.eta_divider, LV_OBJ_FLAG_HIDDEN);
+    }
 }
 

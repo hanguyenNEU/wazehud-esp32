@@ -26,5 +26,11 @@ void ui_settings_set_update_handler(ui_settings_update_cb_t cb, void *user);
    busy = khoá nút trong lúc đang kiểm tra. */
 void ui_settings_set_update_status(const char *status, const char *button, bool busy);
 
+/* Xoay màn 180° — cấu hình riêng của thiết bị, không đồng bộ với app. Main
+   lưu NVS và áp panel/cảm ứng; trang chỉ hiện trạng thái. */
+typedef void (*ui_settings_flip_cb_t)(bool flipped, void *user);
+void ui_settings_set_flip_handler(ui_settings_flip_cb_t cb, void *user);
+void ui_settings_set_flipped(bool flipped);
+
 void ui_settings_page_enter(lv_obj_t *parent);
 void ui_settings_page_exit(void);

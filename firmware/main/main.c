@@ -1,4 +1,4 @@
-/* Waze HUD — ESP32-S3 ES3C28P
+/* Waze HUD — ES3C28P (ESP32-S3) / ESP32-2432S028 (ESP32), xem ui/board.h
  *
  * Luồng: BLE (NimBLE) → ghép frame HLP → decode → hud_state_t → LVGL → panel.
  * Cấu hình đi ngược lại: app Waze Mod → cfg_* → NVS → snapshot → UI áp ở tick.
@@ -29,9 +29,13 @@
 #include "ui_router.h"
 #include "ui_settings.h"
 #include "ui_trip.h"
+#include "ui_saver.h"
 #include "trip_link.h"
 #include "ui_wifi.h"
-#include "touch_es3c28p.h"
+#include "touch.h"
+#if BOARD_SIDE_BUTTONS
+#include "ui_side_buttons.h"
+#endif
 
 #include "driver/gpio.h"
 #include "esp_app_desc.h"
@@ -63,7 +67,7 @@ RTC_NOINIT_ATTR static char wifi_cfg_hint[33];
 
 #define LVGL_LOCK_MS 100
 #define STALE_MS     3000 /* §5: quá 3 giây không message ⇒ mất tín hiệu */
-#define BTN_GPIO     14   /* nút KEY của board; GPIO0 để dành cho chế độ nạp */
+#define BTN_GPIO     BOARD_BTN_GPIO
 #define BTN_HOLD_MS  3000
 #define MARK_VALID_MS 30000 /* chạy ổn định bấy nhiêu mới xác nhận bản mới */
 
@@ -141,7 +145,7 @@ static void on_wifi_scan_request(void *user)
 }
 
 /* Bàn phím ảo trên cảm ứng nhỏ 320x240 không bật lên đáng tin cậy (xem lịch
-   sử debug trong ui/touch_es3c28p.c) — thay vì gõ mật khẩu WiFi trên màn,
+   sử debug trong ui/touch_core.c) — thay vì gõ mật khẩu WiFi trên màn,
    phát 1 SoftAP riêng + trang HTML để gõ bằng bàn phím thật của điện thoại.
    LƯU cờ vào RTC memory rồi esp_restart() — sau khi khởi động lại, app_main()
    rẽ hẳn sang wifi_cfg_boot_mode() TRƯỚC KHI khởi động BLE/wifi_manager. */
@@ -207,6 +211,10 @@ static void ota_online_task(void *arg)
 static void on_update_request(void *user)
 {
     (void)user;
+    if (!ota_supported()) {
+        ui_settings_set_update_status("CYD: cập nhật qua USB", "Kiểm tra cập nhật", false);
+        return;
+    }
     if (ota_has_update) {
         ota_mode = true;
         ui_router_set_mode(UI_MODE_OTA);
@@ -255,8 +263,11 @@ static void apply_ota_check(const ota_check_update_t *check)
 }
 
 /* ---- Ảnh nền màn Đồng hồ: mặc định (nhúng) ⇄ ảnh tải lên từ app ----
-   Lựa chọn lưu NVS; ảnh tải lên đọc từ phân vùng storage vào PSRAM 1 lần. */
+   Lựa chọn lưu NVS; ảnh tải lên đọc từ phân vùng storage vào PSRAM 1 lần,
+   board không PSRAM thì vẽ thẳng từ flash đã map (bg_store_map). */
+#if CONFIG_SPIRAM
 static uint16_t *custom_pixels;
+#endif
 static bool custom_ready;
 static uint8_t bg_choice; /* 0 = mặc định, 1 = ảnh tải lên */
 static anim_bg_t custom_bg = {.w = BG_W, .h = BG_H, .frame_count = 1, .frame_ms = 0};
@@ -274,11 +285,45 @@ static void bg_load_custom(void)
 {
     custom_ready = false;
     if (!bg_store_has_custom()) return;
+#if CONFIG_SPIRAM
     if (!custom_pixels)
         custom_pixels = heap_caps_malloc(BG_W * BG_H * 2, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-    if (!custom_pixels) return;
-    custom_ready = bg_store_load(custom_pixels);
-    custom_bg.base = custom_pixels;
+    if (custom_pixels) {
+        custom_ready = bg_store_load(custom_pixels);
+        custom_bg.base = custom_pixels;
+        return;
+    }
+#endif
+    const uint16_t *mapped = bg_store_map();
+    custom_ready = mapped != NULL;
+    if (mapped) custom_bg.base = mapped;
+}
+
+/* ---- Xoay màn 180°: cấu hình riêng thiết bị, lưu NVS "ui"/"flip" ---- */
+static bool flip_load(void)
+{
+    uint8_t flip = 0;
+    nvs_handle_t h;
+    if (nvs_open("ui", NVS_READONLY, &h) == ESP_OK) {
+        nvs_get_u8(h, "flip", &flip);
+        nvs_close(h);
+    }
+    return flip != 0;
+}
+
+/* Bấm trong Cài đặt — đang ở LVGL context (đã giữ khoá). */
+static void on_flip(bool flipped, void *user)
+{
+    (void)user;
+    nvs_handle_t h;
+    if (nvs_open("ui", NVS_READWRITE, &h) == ESP_OK) {
+        nvs_set_u8(h, "flip", flipped);
+        nvs_commit(h);
+        nvs_close(h);
+    }
+    display_set_flipped(flipped);
+    lv_obj_invalidate(lv_screen_active());
+    ESP_LOGI(TAG, "xoay màn: %s", flipped ? "180°" : "bình thường");
 }
 
 /* Gọi trong LVGL context. */
@@ -329,7 +374,7 @@ static void on_settings_patch(const hud_config_patch_t *patch, void *user)
 static void on_settings_calibrate(void *user)
 {
     (void)user;
-    touch_es3c28p_request_recalibrate();
+    touch_request_recalibrate();
 }
 
 /* ---- ui_input handlers (chạy trong LVGL task) ---- */
@@ -344,7 +389,7 @@ static void on_recovery(void *user)
 {
     (void)user;
     ESP_LOGI(TAG, "giữ tay 3s -> yêu cầu hiệu chỉnh lại");
-    touch_es3c28p_request_recalibrate();
+    touch_request_recalibrate();
 }
 
 static bool on_activity(void *user)
@@ -387,7 +432,9 @@ static void tick_cb(lv_timer_t *timer)
 
     /* Giữ nút KEY 3 giây để vào chế độ cập nhật. Không quay lại được, nên phải
        giữ đủ lâu để không bấm nhầm khi đang lái. */
-    if (!ota_mode && ui_router_mode() == UI_MODE_NORMAL) {
+    /* Board không có vùng OTA (CYD 4 MB, nạp qua USB): bỏ hẳn cử chỉ này, nếu
+       không thì kẹt ở màn OTA báo lỗi tới khi rút điện. */
+    if (!ota_mode && ota_supported() && ui_router_mode() == UI_MODE_NORMAL) {
         bool pressed = gpio_get_level(BTN_GPIO) == 0;
         if (!pressed) {
             btn_down_us = 0;
@@ -435,7 +482,10 @@ static void tick_cb(lv_timer_t *timer)
     }
     /* Thống kê chuyến đi từ tweak (kênh tin 8a7e0012). */
     trip_stats_t trip;
-    if (trip_link_take(&trip)) ui_trip_set(&trip);
+    if (trip_link_take(&trip)) {
+        ui_trip_set(&trip);
+        ui_set_trip_live(trip.current.km, trip.current.mins);
+    }
     ota_check_update_t ota_check;
     if (xQueueReceive(ota_check_updates, &ota_check, 0) == pdTRUE) apply_ota_check(&ota_check);
 
@@ -556,6 +606,15 @@ static void tick_cb(lv_timer_t *timer)
        Touch wake đã xử lý trong on_activity (consume contact + interval mới). */
     screen_power_set_mode_min(ota_mode || ui_router_mode() == UI_MODE_CALIBRATION ? 40 : 0);
     screen_power_tick(now, last_nav_us, last_activity_us);
+    {
+        /* Màn chờ: đồng hồ + số phút từ lần lái/chạm cuối (mốc dim). */
+        int64_t anchor = last_nav_us > last_activity_us ? last_nav_us : last_activity_us;
+        struct tm saver_tm;
+        bool has_time = hud_clock_get_local(&saver_tm);
+        ui_saver_update(screen_power_is_dimmed(),
+                        has_time ? saver_tm.tm_hour : -1, has_time ? saver_tm.tm_min : -1,
+                        anchor ? (int)((now - anchor) / 60000000) : 0);
+    }
 }
 
 static void on_ota_progress(ota_status_t status, int percent, const char *detail)
@@ -610,23 +669,25 @@ static void on_wifi_cfg_progress(wifi_cfg_status_t status)
    hướng — không vuốt sang NAV được (§2.2). */
 static void wifi_cfg_boot_mode(const char *hint)
 {
+    display_set_flipped(flip_load());
     display_init();
     display_set_backlight(80);
 
     const lvgl_port_cfg_t port_cfg = ESP_LVGL_PORT_INIT_CONFIG();
     ESP_ERROR_CHECK(lvgl_port_init(&port_cfg));
 
+    const display_rotation_t rot = display_rotation();
     const lvgl_port_display_cfg_t disp_cfg = {
         .io_handle = display_io(),
         .panel_handle = display_panel(),
-        .buffer_size = DISPLAY_W * 40,
+        .buffer_size = DISPLAY_W * BOARD_LVGL_BUF_LINES,
         .double_buffer = true,
         .hres = DISPLAY_W,
         .vres = DISPLAY_H,
         .rotation = {
-            .swap_xy = true,
-            .mirror_x = true,
-            .mirror_y = true,
+            .swap_xy = rot.swap_xy,
+            .mirror_x = rot.mirror_x,
+            .mirror_y = rot.mirror_y,
         },
         .flags = {
             .buff_dma = true,
@@ -698,18 +759,20 @@ void app_main(void)
     }
     bg_load_custom();
 
+    display_set_flipped(flip_load());
     display_init();
     display_set_backlight(screen_power_brightness());
 
     const lvgl_port_cfg_t port_cfg = ESP_LVGL_PORT_INIT_CONFIG();
     ESP_ERROR_CHECK(lvgl_port_init(&port_cfg));
 
+    const display_rotation_t rot = display_rotation();
     const lvgl_port_display_cfg_t disp_cfg = {
         .io_handle = display_io(),
         .panel_handle = display_panel(),
-        /* Vẽ theo băng 40 dòng thay vì cả khung: 320×40×2 = 25 KB nằm gọn
-           trong SRAM trong và DMA được, khỏi tốn 109 KB cho framebuffer đầy. */
-        .buffer_size = DISPLAY_W * 40,
+        /* Vẽ theo băng vài chục dòng thay vì cả khung: nằm gọn trong SRAM
+           trong và DMA được, khỏi tốn 150 KB cho framebuffer đầy. */
+        .buffer_size = DISPLAY_W * BOARD_LVGL_BUF_LINES,
         .double_buffer = true,
         .hres = DISPLAY_W,
         .vres = DISPLAY_H,
@@ -717,9 +780,9 @@ void app_main(void)
            gọi lại swap/mirror khi add display; nếu để mặc định false, ILI9341
            quay về 240×320 trong lúc LVGL vẫn flush vùng 320×240. */
         .rotation = {
-            .swap_xy = true,
-            .mirror_x = true,
-            .mirror_y = true,
+            .swap_xy = rot.swap_xy,
+            .mirror_x = rot.mirror_x,
+            .mirror_y = rot.mirror_y,
         },
         .flags = {
             .buff_dma = true,
@@ -740,10 +803,16 @@ void app_main(void)
         ui_settings_set_handlers(on_settings_patch, on_settings_calibrate, NULL);
         ui_settings_set_firmware(esp_app_get_description()->version);
         ui_settings_set_update_handler(on_update_request, NULL);
+        ui_settings_set_flip_handler(on_flip, NULL);
+        ui_settings_set_flipped(display_flipped());
         ui_input_set_handlers(on_swipe, on_recovery, on_activity, NULL);
         ui_input_set_vswipe_handler(on_vswipe, NULL);
         bg_apply();
-        touch_es3c28p_init();
+#if BOARD_SIDE_BUTTONS
+        ui_side_buttons_create();
+#endif
+        ui_saver_create();
+        touch_init();
         lv_timer_create(tick_cb, 250, NULL);
         lvgl_port_unlock();
     }
@@ -752,15 +821,23 @@ void app_main(void)
        từng bước trong lúc hiệu chỉnh (nếu cần), gọi trong lúc đang giữ khoá
        sẽ làm treo tác vụ vẽ nền và người dùng không thấy được màn hiệu
        chỉnh. */
-    touch_es3c28p_calibrate_if_needed();
+    touch_calibrate_if_needed();
 
     hud_config_set_snapshot_cb(NULL); /* snapshot publish qua mailbox nội bộ */
     hud_config_set_clock_cb(on_clock);
 
+#if CONFIG_SPIRAM
     ESP_LOGI(TAG, "RAM trong: trống %u B, khối lớn nhất %u B; PSRAM trống %u B",
              (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
              (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL),
              (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
+#else
+    ESP_LOGI(TAG, "RAM trong: trống %u B, khối lớn nhất %u B",
+             (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+             (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
+#endif
     hlp_ble_start(on_state, NULL);
-    ESP_LOGI(TAG, "HUD sẵn sàng");
+    ESP_LOGI(TAG, "HUD sẵn sàng — RAM trong trống %u B, khối lớn nhất %u B",
+             (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+             (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
 }

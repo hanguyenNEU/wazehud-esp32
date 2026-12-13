@@ -33,3 +33,6 @@ void ota_start_portal(ota_progress_cb_t cb);
 /* Xác nhận bản firmware đang chạy là tốt, huỷ lịch tự lùi bản.
  * Gọi sau khi đã chạy ổn định, không gọi ngay lúc khởi động. */
 void ota_mark_valid(void);
+
+/* Bảng phân vùng có vùng OTA để ghi bản mới không (CYD 4 MB: không). */
+bool ota_supported(void);

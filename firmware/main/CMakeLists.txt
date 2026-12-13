@@ -1,4 +1,11 @@
-# Board duy nhất: LCDwiki ES3C28P (2.8" ILI9341 SPI + cảm ứng FT6336G).
+# Phần phụ thuộc board chọn theo CONFIG_HUD_BOARD_* (xem docs/PORTING.md).
+if(CONFIG_HUD_BOARD_CYD_2432S028)
+    set(board_srcs "ui/board_cyd_2432s028.c" "ui/touch_xpt2046.c" "ui/ui_side_buttons.c")
+    set(board_def BOARD_CYD_2432S028)
+else()
+    set(board_srcs "ui/board_es3c28p.c" "ui/touch_ft6336.c")
+    set(board_def BOARD_ES3C28P)
+endif()
 
 idf_component_register(
     SRCS "main.c"
@@ -6,7 +13,8 @@ idf_component_register(
          "system/screen_power.c"
          "system/gesture_router.c"
          "system/lunar_calendar.c"
-         "ui/board_es3c28p.c"
+         ${board_srcs}
+         "ui/touch_core.c"
          "ui/ui_navigator.c"
          "ui/ui_router.c"
          "ui/ui_system.c"
@@ -15,8 +23,8 @@ idf_component_register(
          "ui/ui_wifi.c"
          "ui/ui_settings.c"
          "ui/ui_trip.c"
+         "ui/ui_saver.c"
          "ui/ui_input.c"
-         "ui/touch_es3c28p.c"
          "ui/anim_bg.c"
          "ui/ui_maneuver.c"
          "ui/assets/bg_forest_city.c"
@@ -63,3 +71,4 @@ idf_component_register(
              app_update esp_https_ota esp_app_format mbedtls esp_netif esp_event esp_psram esp_partition esp_rom
 )
 
+target_compile_definitions(${COMPONENT_LIB} PRIVATE ${board_def})

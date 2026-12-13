@@ -1,0 +1,10 @@
+# Name,     Type, SubType, Offset,   Size
+# Bảng 4 MB cho ESP32-2432S028 (CYD). Ảnh firmware ~2,9 MB nên KHÔNG đủ chỗ cho
+# hai vùng OTA luân phiên: chỉ một vùng factory, cập nhật bằng cáp USB hoặc
+# trình duyệt (ESP Web Flasher). Cập nhật qua SoftAP sẽ báo "không tìm thấy
+# phân vùng OTA".
+nvs,        data, nvs,     0x9000,   24K
+phy_init,   data, phy,     0xf000,   4K
+factory,    app,  factory, 0x10000,  0x3B0000
+# Ảnh nền tải lên từ app (bg_store): 4 KB header + 320×240×2.
+storage,    data, spiffs,  0x3C0000, 256K

@@ -227,7 +227,7 @@ int main(int argc, char **argv)
     }
 
     /* Chế độ test menu: gọi thẳng ui_router_swipe() — đúng API mà
-       touch_es3c28p.c gọi trên phần cứng thật khi vuốt — để soi layout
+       touch_core.c gọi trên phần cứng thật khi vuốt — để soi layout
        DRIVE/HOME bằng ảnh chụp, khỏi phải nạp firmware thật lên board rồi
        vuốt thử. Chạm nút (Cài đặt/WiFi/Quay lại/...) giờ do LVGL tự hit-test
        qua indev chuẩn (menu_event_cb trong ui_navigator.c) — muốn test đường đó

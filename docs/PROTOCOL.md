@@ -55,11 +55,19 @@ Mọi message có `"v":1` và `"t":"<loại>"`. Message có `v` khác 1 hoặc J
 | `alrs` | `[{k, d, v?, s?, m?}, …]` | Danh sách cảnh báo (≤ 4). `k` = mã `hud_alert_t`, `d` = mét, `v` = giá trị (vd. giới hạn), `s`/`m` = mức độ / phút trễ cho kẹt xe |
 | `ts` | int | Mốc thời gian gửi |
 
+Mã cảnh báo 1..74 liên tục; mã `79` = Cầu hẹp (icon nguy hiểm chung). Mã khác chưa biết ⇒ nguy hiểm chung.
+
 Ví dụ:
 
 ```json
 {"v":1,"t":"s","nav":1,"spd":0,"lim":50,"trn":2,"dst":120,"st":"ĐT.281","eta":"12:48","rmin":72,"rm":50877,"ts":1000}
 ```
+
+## Bản tin chuyến đi (characteristic `12`)
+
+JSON `{"t":"trip","m":..,"lm":..,"today":[km,phút],"yday":[..],"month":[..],"prev":[..],"cur":[km,phút]}`.
+`cur` = chuyến đang ghi (tweak WazeHUD v0.1.3 gửi khi đang ghi, gửi lại mỗi 15–30 s); không có khoá = không ghi.
+HUD hiện dải "● km · phút" ở màn Waze và tự ẩn nếu quá 90 s không nhận bản tin mới.
 
 ## Quy tắc tương thích
 

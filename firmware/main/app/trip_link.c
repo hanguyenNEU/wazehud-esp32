@@ -71,6 +71,7 @@ bool trip_link_take(trip_stats_t *out)
         .yesterday = span(root, "yday"),
         .this_month = span(root, "month"),
         .prev_month = span(root, "prev"),
+        .current = span(root, "cur"),
     };
     cJSON_Delete(root);
     ESP_LOGI(TAG, "nhận thống kê: hôm nay %.1f km, hôm qua %.1f km, tháng %.1f km, tháng trước %.1f km",

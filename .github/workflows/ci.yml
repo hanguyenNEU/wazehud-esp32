@@ -18,6 +18,13 @@ jobs:
           . $IDF_PATH/export.sh
           idf.py set-target esp32s3
           idf.py build
+      - name: Build firmware (ESP32-2432S028 / CYD)
+        shell: bash
+        working-directory: firmware
+        run: |
+          . $IDF_PATH/export.sh
+          idf.py -B build_cyd -D SDKCONFIG=sdkconfig.cyd set-target esp32
+          idf.py -B build_cyd -D SDKCONFIG=sdkconfig.cyd build
       - name: Test host
         shell: bash
         working-directory: test/host

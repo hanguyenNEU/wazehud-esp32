@@ -62,19 +62,33 @@ static const char PAGE[] =
     "x.open('POST','/update');x.send(f.files[0])};"
     "</script>";
 
+static const char PAGE_NO_OTA[] =
+    "<!doctype html><meta charset=utf-8>"
+    "<meta name=viewport content='width=device-width,initial-scale=1'>"
+    "<title>Waze HUD</title><style>"
+    "body{margin:0;font:16px/1.5 -apple-system,system-ui,sans-serif;"
+    "background:#111417;color:#e8e8ea;display:grid;place-items:center;"
+    "min-height:100vh}"
+    ".c{width:min(420px,90vw);padding:28px}"
+    "h1{font-size:20px;margin:0 0 4px}p{color:#9a9aa2;margin:0}"
+    "</style><div class=c><h1>Cập nhật Waze HUD</h1>"
+    "<p>CYD: cập nhật qua USB</p></div>";
+
 static esp_err_t page_handler(httpd_req_t *req)
 {
-    report(OTA_CLIENT, 0, NULL);
+    bool has_ota = esp_ota_get_next_update_partition(NULL) != NULL;
+    if (has_ota) report(OTA_CLIENT, 0, NULL);
     httpd_resp_set_type(req, "text/html; charset=utf-8");
-    return httpd_resp_send(req, PAGE, HTTPD_RESP_USE_STRLEN);
+    return httpd_resp_send(req, has_ota ? PAGE : PAGE_NO_OTA, HTTPD_RESP_USE_STRLEN);
 }
 
 static esp_err_t update_handler(httpd_req_t *req)
 {
     const esp_partition_t *target = esp_ota_get_next_update_partition(NULL);
     if (!target) {
+        report(OTA_FAILED, 0, "CYD: cập nhật qua USB");
         httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR,
-                            "khong tim thay phan vung OTA");
+                            "CYD: cập nhật qua USB");
         return ESP_FAIL;
     }
     ESP_LOGI(TAG, "ghi vào phân vùng %s (%" PRIu32 " byte)", target->label,
@@ -137,7 +151,7 @@ static void wifi_event(void *arg, esp_event_base_t base, int32_t id, void *data)
 {
     (void)arg;
     (void)data;
-    if (base != WIFI_EVENT) return;
+    if (base != WIFI_EVENT || !esp_ota_get_next_update_partition(NULL)) return;
     if (id == WIFI_EVENT_AP_STACONNECTED) report(OTA_CLIENT, 0, NULL);
     else if (id == WIFI_EVENT_AP_STADISCONNECTED) report(OTA_AP_READY, 0, NULL);
 }
@@ -188,7 +202,18 @@ void ota_start_portal(ota_progress_cb_t cb)
     httpd_register_uri_handler(server, &update);
 
     ESP_LOGI(TAG, "SoftAP %s · http://%s", OTA_AP_SSID, OTA_AP_IP);
-    report(OTA_AP_READY, 0, NULL);
+    if (!esp_ota_get_next_update_partition(NULL))
+        report(OTA_FAILED, 0, "CYD: cập nhật qua USB");
+    else
+        report(OTA_AP_READY, 0, NULL);
+}
+
+bool ota_supported(void)
+{
+    /* Gọi mỗi tick UI — bảng phân vùng không đổi lúc chạy nên dò một lần. */
+    static int cached = -1;
+    if (cached < 0) cached = esp_ota_get_next_update_partition(NULL) != NULL;
+    return cached;
 }
 
 void ota_mark_valid(void)

@@ -5,7 +5,7 @@
  *   - Scroll list dọc: không chuyển màn, release bình thường.
  *   - Wake-consume (activity trả true): chặn mọi output của contact.
  * Chạy đúng ui_input.c + gesture_router.c như trên ESP32; indev mô phỏng bằng
- * kịch bản mẫu, đúng cách touch_es3c28p.c nạp mẫu vào ui_input. */
+ * kịch bản mẫu, đúng cách touch_core.c nạp mẫu vào ui_input. */
 #include "../../firmware/main/ui/ui_navigator.c"
 #include "ui_input.h"
 #include "ui_router.h"

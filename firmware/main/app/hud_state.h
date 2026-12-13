@@ -115,7 +115,10 @@ typedef enum {
     HUD_ALERT_CAR_NO_LEFT_TURN = 72,
     HUD_ALERT_CAR_NO_RIGHT_TURN = 73,
     HUD_ALERT_CAR_NO_U_TURN = 74,
-    HUD_ALERT_KNOWN_MAX = 75,
+    HUD_ALERT_KNOWN_MAX = 75, /* hết dải liên tục 1..74 */
+    /* 75..78, 80, 81 dành theo bảng mã của bản mod Android (TRAFFIC_LIGHT,
+       LANE_ENDING_*, SHOULDER_ENDING, *_CROSSWALK) — chưa hỗ trợ ⇒ nguy hiểm chung. */
+    HUD_ALERT_NARROW_BRIDGE = 79,
 } hud_alert_t;
 
 typedef struct {

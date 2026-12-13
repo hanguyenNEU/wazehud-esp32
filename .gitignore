@@ -1,8 +1,11 @@
 # Build
 firmware/build/
+firmware/build_cyd/
 firmware/managed_components/
 firmware/sdkconfig
 firmware/sdkconfig.old
+firmware/sdkconfig.cyd
+firmware/sdkconfig.cyd.old
 sim/build/
 test/host/build/
 *.bin
@@ -26,3 +29,6 @@ sim/shots/
 .vscode/
 .idea/
 .env*
+
+# Cache của clangd
+firmware/.cache/

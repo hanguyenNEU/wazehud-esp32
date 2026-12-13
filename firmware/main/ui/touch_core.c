@@ -1,33 +1,30 @@
-/* Cảm ứng FT6336G của ES3C28P — đăng ký pointer indev cho LVGL + nguồn mẫu
- * cho gesture classifier (ui_input).
+/* Phần chung của cảm ứng — pointer indev cho LVGL + nguồn mẫu cho gesture
+ * classifier (ui_input). Đọc chip đi qua touch_hw.h.
  *
  * §4 kế hoạch UI:
  *   - Kết quả đọc phân biệt TOUCH/RELEASE/ERROR. Lỗi ngắn giữ contact
  *     (không tạo UP giả); lỗi liên tục ≥150ms hủy contact và suppress tới
- *     release thật. FT6336 báo số điểm chạm đáng tin nên nhả ngay ở mẫu
- *     no-touch đầu tiên (debounce cũ làm mỗi lần bấm trễ ~70ms).
- *   - 2 điểm chạm (thường là điểm ma do nhiễu trên xe): lấy điểm đầu, không
- *     hủy contact.
- *   - Chân INT (IO17, theo BSP/ESPHome của ES3C28P): chỉ đọc I2C khi có ngắt
- *     hoặc đang giữ tay; vẫn quét dự phòng thưa để không mất chạm nếu INT
- *     không hoạt động như mong đợi.
+ *     release thật. Nhả ngay ở mẫu no-touch đầu tiên — driver nào cần chống
+ *     dội (XPT2046) thì tự lọc trước khi báo RELEASE.
+ *   - Chỉ đọc bus khi chân ngắt báo hoặc đang giữ tay (touch_hw_should_read);
+ *     driver tự quét dự phòng thưa nếu ngắt không hoạt động như mong đợi.
  *   - Calibration là owner ĐỘC QUYỀN của bus: mode được công bố (qua
  *     ui_router) TRƯỚC khi task đọc raw; mutex chờ giao dịch đang chạy;
  *     LVGL read_cb dừng đọc bus trong lúc đó.
  *   - Giữ tay 3s để phục hồi giờ do classifier quyết (raw displacement nhỏ,
  *     chưa bị claim) — không còn logic long-press trong driver.
- *   - Không sleep trong read_cb; timeout I2C truyền thẳng 20ms.
+ *   - Không sleep trong read_cb.
  */
 
-#include "touch_es3c28p.h"
+#include "touch.h"
+#include "touch_hw.h"
 
 #include "ui_system.h"
 #include "ui_input.h"
 #include "ui_router.h"
 #include "board.h"
+#include "display.h"
 
-#include "driver/gpio.h"
-#include "driver/i2c_master.h"
 #include "esp_log.h"
 #include "esp_lvgl_port.h"
 #include "esp_timer.h"
@@ -39,16 +36,9 @@
 
 #include <math.h>
 #include <stdatomic.h>
-
-#define TOUCH_I2C_PORT I2C_NUM_0
-#define TOUCH_SDA 16
-#define TOUCH_SCL 15
-#define TOUCH_RST 18
-#define TOUCH_INT 17
-#define TOUCH_ADDR 0x38
+#include <stdlib.h>
 
 #define TOUCH_READ_PERIOD_MS 15 /* chu kỳ đọc indev; LVGL mặc định 33ms quá thưa cho vuốt */
-#define TOUCH_IDLE_POLL_TICKS 6 /* không có INT: vẫn đọc dự phòng mỗi ~90ms */
 
 /* Bật khi cần soi toạ độ trên máy — mặc định tắt để không spam log. */
 #define TOUCH_DEBUG 0
@@ -57,24 +47,17 @@
 #define CAL_TAP_TIMEOUT_MS 30000 /* deadline mỗi điểm */
 
 static const char *TAG = "touch";
-static i2c_master_dev_handle_t touch_dev;
 static SemaphoreHandle_t bus_mutex;
 static bool ready;
+static const touch_hw_info_t *hw;
 
 /* Calibration task là owner độc quyền khi đang đọc bus. */
 static _Atomic bool cal_active;
 
-/* Mapping: screen_x = cal.a * raw_y + cal.b ; screen_y = cal.c * raw_x + cal.d
-   (FT6336G luôn báo theo mặt phẳng portrait gốc 240×320 → swap trục).
-   Mặc định đo trên board thật (repo esphome-es3c28p-light-panel), cùng cấu
-   hình màn swap_xy + mirror_x + mirror_y như main.c: touch cần swap + mirror_x,
-   KHÔNG mirror_y. Bản cũ lật cả Y nên bấm lệch dọc (vuốt ngang vẫn đúng). */
-typedef struct {
-    float a, b, c, d;
-} touch_cal_t;
-
-static const touch_cal_t cal_default = {-1.0f, (float)(DISPLAY_W - 1), 1.0f, 0.0f};
-static touch_cal_t cal = cal_default;
+/* Mapping: screen_x = cal.a * u + cal.b ; screen_y = cal.c * v + cal.d.
+   Trục (u, v) và hệ số mặc định do driver chọn (touch_hw_info). Hệ số luôn
+   theo hướng KHÔNG lật; xoay 180° (display_flipped) lật sau khi map. */
+static touch_cal_t cal;
 static _Atomic bool recal_flag;
 
 #define CAL_NVS_NS "touch_cal"
@@ -100,93 +83,32 @@ static bool cal_save(const touch_cal_t *in)
     return err == ESP_OK;
 }
 
-/* Hệ số đã lưu phải cùng hướng với mặc định và scale gần 1 (raw FT6336 đã
-   là pixel). Lệch thế là bản hiệu chỉnh hỏng/cũ — bỏ, dùng mặc định. */
+/* Hệ số đã lưu phải cùng hướng với mặc định và scale trong khoảng driver
+   cho phép. Lệch thế là bản hiệu chỉnh hỏng/cũ — bỏ, dùng mặc định. */
 static bool cal_plausible(const touch_cal_t *c)
 {
     if (!isfinite(c->a) || !isfinite(c->b) || !isfinite(c->c) || !isfinite(c->d))
         return false;
-    if ((c->a < 0) != (cal_default.a < 0) || (c->c < 0) != (cal_default.c < 0))
+    const touch_cal_t *def = &hw->cal_default;
+    if ((c->a < 0) != (def->a < 0) || (c->c < 0) != (def->c < 0))
         return false;
     float sa = fabsf(c->a), sc = fabsf(c->c);
-    return sa > 0.7f && sa < 1.4f && sc > 0.7f && sc < 1.4f;
+    return sa > hw->scale_min && sa < hw->scale_max
+        && sc > hw->scale_min && sc < hw->scale_max;
 }
 
-/* ---- Đọc bus ---- */
-
-typedef enum {
-    SAMPLE_TOUCH = 0,
-    SAMPLE_RELEASE,
-    SAMPLE_ERROR,
-} touch_sample_t;
-
-static esp_err_t read_regs(uint8_t reg, uint8_t *data, size_t length)
+static void map_point(int u, int v, int *x, int *y)
 {
-    if (!touch_dev) return ESP_ERR_INVALID_STATE;
-    return i2c_master_transmit_receive(touch_dev, &reg, 1, data, length, 20);
-}
-
-static touch_sample_t read_sample(int *rx, int *ry)
-{
-    uint8_t data[5];
-    if (read_regs(0x02, data, sizeof(data)) != ESP_OK) return SAMPLE_ERROR;
-    uint8_t points = data[0] & 0x0F;
-    if (points == 0 || points > 2) return SAMPLE_RELEASE; /* >2: giá trị rác */
-    /* Cờ sự kiện điểm 1: 1 = lift up — coi như đã nhả. */
-    if ((data[1] >> 6) == 1) return SAMPLE_RELEASE;
-    *rx = ((data[1] & 0x0F) << 8) | data[2];
-    *ry = ((data[3] & 0x0F) << 8) | data[4];
-    return SAMPLE_TOUCH;
-}
-
-/* ---- Ngắt INT ---- */
-
-static _Atomic bool int_pending;
-static bool int_ok;
-
-static void IRAM_ATTR touch_int_isr(void *arg)
-{
-    (void)arg;
-    int_pending = true;
-}
-
-static void int_init(void)
-{
-    gpio_config_t io = {
-        .pin_bit_mask = 1ULL << TOUCH_INT,
-        .mode = GPIO_MODE_INPUT,
-        .pull_up_en = GPIO_PULLUP_ENABLE,
-        .intr_type = GPIO_INTR_NEGEDGE,
-    };
-    if (gpio_config(&io) != ESP_OK) return;
-    esp_err_t err = gpio_install_isr_service(0);
-    if (err != ESP_OK && err != ESP_ERR_INVALID_STATE) return; /* đã cài: dùng chung */
-    int_ok = gpio_isr_handler_add(TOUCH_INT, touch_int_isr, NULL) == ESP_OK;
-    ESP_LOGI(TAG, "INT IO%d %s", TOUCH_INT, int_ok ? "bật" : "lỗi — chỉ polling");
-}
-
-/* Có cần đọc bus ở lượt này không. Đang giữ tay luôn đọc để bắt nhả. */
-static bool should_read(bool pressed)
-{
-    static int idle_ticks;
-    if (!int_ok || pressed) { idle_ticks = 0; return true; }
-    bool hit = atomic_exchange(&int_pending, false) || gpio_get_level(TOUCH_INT) == 0;
-    if (hit || ++idle_ticks >= TOUCH_IDLE_POLL_TICKS) { idle_ticks = 0; return true; }
-    return false;
-}
-
-static bool read_touch(int *x, int *y)
-{
-    int raw_x, raw_y;
-    if (read_sample(&raw_x, &raw_y) != SAMPLE_TOUCH) return false;
-
-    *x = (int)lroundf(cal.a * (float)raw_y + cal.b);
-    *y = (int)lroundf(cal.c * (float)raw_x + cal.d);
+    *x = (int)lroundf(cal.a * (float)u + cal.b);
+    *y = (int)lroundf(cal.c * (float)v + cal.d);
+    if (display_flipped()) {
+        *x = DISPLAY_W - 1 - *x;
+        *y = DISPLAY_H - 1 - *y;
+    }
     if (*x < 0) *x = 0;
     if (*x >= DISPLAY_W) *x = DISPLAY_W - 1;
     if (*y < 0) *y = 0;
     if (*y >= DISPLAY_H) *y = DISPLAY_H - 1;
-    return true;
 }
 
 /* ---- Trạng thái read_cb ---- */
@@ -232,28 +154,21 @@ static void read_cb(lv_indev_t *indev, lv_indev_data_t *data)
         return;
     }
 
-    /* Không có ngắt và không giữ tay: khỏi chiếm bus I2C trong LVGL task. */
-    if (ready && !should_read(tc.pressed || tc.suppressed)) {
+    /* Không có ngắt và không giữ tay: khỏi chiếm bus trong LVGL task. */
+    if (ready && !touch_hw_should_read(tc.pressed || tc.suppressed)) {
         data->point = tc.last_point;
         data->state = LV_INDEV_STATE_RELEASED;
         return;
     }
 
     int raw_x = 0, raw_y = 0;
-    touch_sample_t s = ready ? read_sample(&raw_x, &raw_y) : SAMPLE_ERROR;
+    touch_sample_t s = ready ? touch_hw_read(&raw_x, &raw_y) : TOUCH_SAMPLE_ERROR;
     int64_t now = esp_timer_get_time();
     int x = 0, y = 0;
-    if (s == SAMPLE_TOUCH) {
-        x = (int)lroundf(cal.a * (float)raw_y + cal.b);
-        y = (int)lroundf(cal.c * (float)raw_x + cal.d);
-        if (x < 0) x = 0;
-        if (x >= DISPLAY_W) x = DISPLAY_W - 1;
-        if (y < 0) y = 0;
-        if (y >= DISPLAY_H) y = DISPLAY_H - 1;
-    }
+    if (s == TOUCH_SAMPLE_TOUCH) map_point(raw_x, raw_y, &x, &y);
 
     switch (s) {
-    case SAMPLE_TOUCH: {
+    case TOUCH_SAMPLE_TOUCH: {
         tc.release_streak = 0;
         if (tc.suppressed) {
             data->point = tc.last_point;
@@ -266,7 +181,7 @@ static void read_cb(lv_indev_t *indev, lv_indev_data_t *data)
             tc.release_streak = 0;
             feed_gesture(GESTURE_EVENT_DOWN, x, y, raw_x, raw_y);
 #if TOUCH_DEBUG
-            ESP_LOGI(TAG, "press x=%d y=%d", x, y);
+            ESP_LOGI(TAG, "press x=%d y=%d (raw %d,%d)", x, y, raw_x, raw_y);
 #endif
         } else {
             feed_gesture(GESTURE_EVENT_MOVE, x, y, raw_x, raw_y);
@@ -278,7 +193,7 @@ static void read_cb(lv_indev_t *indev, lv_indev_data_t *data)
         return;
     }
 
-    case SAMPLE_RELEASE: {
+    case TOUCH_SAMPLE_RELEASE: {
         tc.error_since_us = -1;
         tc.release_streak = 0;
         if (tc.suppressed) {
@@ -297,7 +212,7 @@ static void read_cb(lv_indev_t *indev, lv_indev_data_t *data)
         return;
     }
 
-    case SAMPLE_ERROR:
+    case TOUCH_SAMPLE_ERROR:
     default: {
         tc.release_streak = 0;
         if (tc.pressed && !tc.suppressed) {
@@ -338,40 +253,40 @@ static void cal_hide(void)
 }
 
 /* Đợi 1 chạm trong deadline; hết giờ trả false. Nhả hẳn tay trước khi về. */
-static bool wait_for_tap(int *out_rx, int *out_ry)
+static bool wait_for_tap(int *out_u, int *out_v)
 {
     int64_t deadline = esp_timer_get_time() + (int64_t)CAL_TAP_TIMEOUT_MS * 1000;
-    int x = 0, y = 0;
+    int u = 0, v = 0;
 
     for (;;) {
-        touch_sample_t s = read_sample(&x, &y);
-        if (s == SAMPLE_TOUCH) break;
+        touch_sample_t s = touch_hw_read(&u, &v);
+        if (s == TOUCH_SAMPLE_TOUCH) break;
         if (esp_timer_get_time() > deadline) return false;
         vTaskDelay(pdMS_TO_TICKS(15));
     }
 
-    long sx = 0, sy = 0;
+    long su = 0, sv = 0;
     int n = 0;
     for (int i = 0; i < 10; ++i) {
-        int rx, ry;
-        if (read_sample(&rx, &ry) == SAMPLE_TOUCH) { sx += rx; sy += ry; n++; }
+        int ru, rv;
+        if (touch_hw_read(&ru, &rv) == TOUCH_SAMPLE_TOUCH) { su += ru; sv += rv; n++; }
         vTaskDelay(pdMS_TO_TICKS(15));
     }
-    *out_rx = n ? (int)(sx / n) : x;
-    *out_ry = n ? (int)(sy / n) : y;
+    *out_u = n ? (int)(su / n) : u;
+    *out_v = n ? (int)(sv / n) : v;
 
     int released_streak = 0;
-    int rx, ry;
+    int ru, rv;
     while (released_streak < 4) {
         if (esp_timer_get_time() > deadline) return false;
-        touch_sample_t s = read_sample(&rx, &ry);
-        released_streak = (s == SAMPLE_RELEASE) ? released_streak + 1 : 0;
+        touch_sample_t s = touch_hw_read(&ru, &rv);
+        released_streak = (s == TOUCH_SAMPLE_RELEASE) ? released_streak + 1 : 0;
         vTaskDelay(pdMS_TO_TICKS(15));
     }
     return true;
 }
 
-static bool cal_valid(const touch_cal_t *c, int rx1, int ry1, int rx2, int ry2)
+static bool cal_valid(const touch_cal_t *c, int u1, int v1, int u2, int v2)
 {
     if (!isfinite(c->a) || !isfinite(c->b) || !isfinite(c->c) || !isfinite(c->d))
         return false;
@@ -379,7 +294,7 @@ static bool cal_valid(const touch_cal_t *c, int rx1, int ry1, int rx2, int ry2)
     if (fabsf(c->a) < 0.02f || fabsf(c->a) > 50.0f) return false;
     if (fabsf(c->c) < 0.02f || fabsf(c->c) > 50.0f) return false;
     /* Hai điểm quá gần: phép nội suy không đáng tin — phải retry. */
-    if (abs(rx2 - rx1) < 40 || abs(ry2 - ry1) < 40) return false;
+    if (abs(u2 - u1) < hw->cal_min_span || abs(v2 - v1) < hw->cal_min_span) return false;
     /* Cùng ngưỡng với lúc nạp NVS — không lưu thứ lần boot sau sẽ bỏ. */
     return cal_plausible(c);
 }
@@ -404,35 +319,40 @@ static void run_calibration(void)
     ui_router_process();
     lvgl_port_unlock();
 
-    /* Chờ giao dịch I2C đang chạy dở (nếu có) kết thúc, rồi sở hữu bus. */
+    /* Chờ giao dịch đang chạy dở (nếu có) kết thúc, rồi sở hữu bus. */
     xSemaphoreTake(bus_mutex, portMAX_DELAY);
     atomic_store(&cal_active, true);
 
     bool ok = false;
-    int rx1 = 0, ry1 = 0, rx2 = 0, ry2 = 0;
+    int u1 = 0, v1 = 0, u2 = 0, v2 = 0;
     for (int attempt = 0; attempt < 3 && !ok; ++attempt) {
         cal_show("Chạm vào chấm xanh (1/2)", tx1, ty1);
-        if (!wait_for_tap(&rx1, &ry1)) {
+        if (!wait_for_tap(&u1, &v1)) {
             ESP_LOGW(TAG, "hết giờ điểm 1 — giữ hệ số cũ");
             break;
         }
         cal_show("Chạm vào chấm xanh (2/2)", tx2, ty2);
-        if (!wait_for_tap(&rx2, &ry2)) {
+        if (!wait_for_tap(&u2, &v2)) {
             ESP_LOGW(TAG, "hết giờ điểm 2 — giữ hệ số cũ");
             break;
         }
         cal_hide();
 
+        /* Chấm vẽ theo toạ độ logic; hệ số giải theo toạ độ vật lý (chưa
+           lật) để map_point lật đúng một lần. */
+        bool flip = display_flipped();
+        float px1 = flip ? DISPLAY_W - 1 - tx1 : tx1, py1 = flip ? DISPLAY_H - 1 - ty1 : ty1;
+        float px2 = flip ? DISPLAY_W - 1 - tx2 : tx2, py2 = flip ? DISPLAY_H - 1 - ty2 : ty2;
         touch_cal_t c = cal;
-        if (ry2 != ry1) {
-            c.a = (float)(tx2 - tx1) / (float)(ry2 - ry1);
-            c.b = tx1 - c.a * ry1;
+        if (u2 != u1) {
+            c.a = (px2 - px1) / (float)(u2 - u1);
+            c.b = px1 - c.a * u1;
         }
-        if (rx2 != rx1) {
-            c.c = (float)(ty2 - ty1) / (float)(rx2 - rx1);
-            c.d = ty1 - c.c * rx1;
+        if (v2 != v1) {
+            c.c = (py2 - py1) / (float)(v2 - v1);
+            c.d = py1 - c.c * v1;
         }
-        if (!cal_valid(&c, rx1, ry1, rx2, ry2)) {
+        if (!cal_valid(&c, u1, v1, u2, v2)) {
             ESP_LOGW(TAG, "điểm chạm không hợp lệ — thử lại");
             cal_show("Điểm quá gần hoặc nhiễu — thử lại", tx1, ty1);
             vTaskDelay(pdMS_TO_TICKS(800));
@@ -447,7 +367,7 @@ static void run_calibration(void)
         }
         ok = true;
         ESP_LOGI(TAG, "Hiệu chỉnh xong: raw1=(%d,%d) raw2=(%d,%d) -> a=%.4f b=%.2f c=%.4f d=%.2f",
-                 rx1, ry1, rx2, ry2, c.a, c.b, c.c, c.d);
+                 u1, v1, u2, v2, c.a, c.b, c.c, c.d);
     }
 
     /* Nhả bus, trả input cho LVGL, về màn trước. */
@@ -474,24 +394,24 @@ static void calibration_task(void *arg)
     }
 }
 
-void touch_es3c28p_request_recalibrate(void)
+void touch_request_recalibrate(void)
 {
     recal_flag = true;
 }
 
-void touch_es3c28p_calibrate_if_needed(void)
+void touch_calibrate_if_needed(void)
 {
     if (!ready) return;
     if (!lvgl_port_lock(0)) return;
-    /* Không ép hiệu chỉnh lần đầu: raw FT6336 đã là pixel, mapping mặc định
-       đúng sẵn. Bản lưu chỉ dùng khi cùng hướng với mặc định. */
+    /* Không ép hiệu chỉnh lần đầu: mapping mặc định của driver đã đo trên
+       board thật. Bản lưu chỉ dùng khi cùng hướng với mặc định. */
     touch_cal_t stored;
     if (cal_load(&stored) && cal_plausible(&stored)) {
         cal = stored;
         ESP_LOGI(TAG, "Đã nạp hiệu chỉnh: a=%.4f b=%.2f c=%.4f d=%.2f",
                  cal.a, cal.b, cal.c, cal.d);
     } else {
-        cal = cal_default;
+        cal = hw->cal_default;
         ESP_LOGI(TAG, "Dùng mapping mặc định (không có/bỏ hiệu chỉnh đã lưu)");
     }
     lvgl_port_unlock();
@@ -499,54 +419,21 @@ void touch_es3c28p_calibrate_if_needed(void)
         ESP_LOGE(TAG, "Không tạo được task hiệu chỉnh");
 }
 
-void touch_es3c28p_init(void)
+void touch_init(void)
 {
-    /* IDF 6.x: driver I2C legacy (i2c_param_config + i2c_driver_install)
-       đã bị gỡ, chuyển sang API bus/device mới. */
-    i2c_master_bus_config_t bus_cfg = {
-        .i2c_port = TOUCH_I2C_PORT,
-        .sda_io_num = TOUCH_SDA,
-        .scl_io_num = TOUCH_SCL,
-        .clk_source = I2C_CLK_SRC_DEFAULT,
-        .glitch_ignore_cnt = 7,
-        .flags.enable_internal_pullup = true,
-    };
-    i2c_master_bus_handle_t bus = NULL;
-    esp_err_t err = i2c_new_master_bus(&bus_cfg, &bus);
-    if (err == ESP_OK) {
-        i2c_device_config_t dev_cfg = {
-            .dev_addr_length = I2C_ADDR_BIT_LEN_7,
-            .device_address = TOUCH_ADDR,
-            .scl_speed_hz = 400000,
-        };
-        err = i2c_master_bus_add_device(bus, &dev_cfg, &touch_dev);
-    }
-    if (err != ESP_OK) {
-        ESP_LOGE(TAG, "I2C touch init lỗi: %s", esp_err_to_name(err));
-        return;
-    }
-    bus_mutex = xSemaphoreCreateMutex();
-    if (!bus_mutex) return;
+    hw = touch_hw_info();
+    cal = hw->cal_default;
+    tc.error_since_us = -1;
 
-    gpio_config_t rst = {
-        .pin_bit_mask = 1ULL << TOUCH_RST,
-        .mode = GPIO_MODE_OUTPUT,
-        .pull_up_en = GPIO_PULLUP_DISABLE,
-        .pull_down_en = GPIO_PULLDOWN_DISABLE,
-        .intr_type = GPIO_INTR_DISABLE,
-    };
-    ESP_ERROR_CHECK(gpio_config(&rst));
-    gpio_set_level(TOUCH_RST, 0);
-    vTaskDelay(pdMS_TO_TICKS(10));
-    gpio_set_level(TOUCH_RST, 1);
-    vTaskDelay(pdMS_TO_TICKS(120));
-
-    uint8_t chip = 0;
-    ready = read_regs(0xA8, &chip, 1) == ESP_OK;
-    ESP_LOGI(TAG, "FT6336G %s (chip 0x%02x)", ready ? "sẵn sàng" : "không phản hồi", chip);
+    ready = touch_hw_init();
+    ESP_LOGI(TAG, "%s %s", hw->name, ready ? "sẵn sàng" : "không phản hồi");
     if (!ready) return;
 
-    int_init();
+    bus_mutex = xSemaphoreCreateMutex();
+    if (!bus_mutex) {
+        ready = false;
+        return;
+    }
 
     lv_indev_t *indev = lv_indev_create();
     lv_indev_set_type(indev, LV_INDEV_TYPE_POINTER);

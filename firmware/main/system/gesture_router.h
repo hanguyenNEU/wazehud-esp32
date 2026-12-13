@@ -70,7 +70,7 @@ typedef struct {
 void gesture_init(const gesture_config_t *cfg);
 
 /* Cho từng mẫu vật lý; trả output cần xử lý. Mẫu lỗi ngắn KHÔNG đưa vào đây —
- * driver tự giữ contact (xem touch_es3c28p.c). */
+ * driver tự giữ contact (xem touch_core.c). */
 gesture_output_t gesture_feed(const gesture_sample_t *sample);
 
 /* LVGL đã hit-test ra widget slider/scroll-list cho contact hiện tại → widget

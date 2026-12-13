@@ -1,5 +1,6 @@
 #pragma once
 
+#include <stdbool.h>
 #include <stdint.h>
 #include "esp_lcd_panel_io.h"
 #include "esp_lcd_panel_ops.h"
@@ -18,6 +19,21 @@
 #define COLOR_GREY   RGB565(90, 90, 90)
 
 void display_init(void);
+
+typedef struct {
+    bool swap_xy, mirror_x, mirror_y;
+} display_rotation_t;
+
+/* Hướng xoay đã áp cho panel. lvgl_port_add_disp gọi lại swap/mirror theo
+   cấu hình của nó nên phải truyền đúng bộ này. Chỉ hợp lệ sau display_init(). */
+display_rotation_t display_rotation(void);
+
+/* Xoay 180° (lật cả hai trục) — cho phép đặt cổng USB sang phía còn lại.
+   Gọi trước display_init() để áp ngay khi khởi tạo; gọi sau đó thì đổi
+   panel ngay (caller giữ khoá LVGL và tự invalidate màn). display_rotation()
+   trả hướng đã tính cả lật. */
+void display_set_flipped(bool flipped);
+bool display_flipped(void);
 
 /* Handle để esp_lvgl_port gắn LVGL vào panel. Chỉ hợp lệ sau display_init(). */
 esp_lcd_panel_io_handle_t display_io(void);

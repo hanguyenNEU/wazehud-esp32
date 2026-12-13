@@ -41,6 +41,7 @@ static const char *TAG = "display";
 static esp_lcd_panel_handle_t panel;
 static esp_lcd_panel_io_handle_t panel_io;
 static uint16_t *chunk;
+static bool flipped;
 
 static void backlight_init(void)
 {
@@ -109,11 +110,11 @@ void display_init(void)
 
     ESP_ERROR_CHECK(esp_lcd_panel_reset(panel));
     ESP_ERROR_CHECK(esp_lcd_panel_init(panel));
-    ESP_ERROR_CHECK(esp_lcd_panel_invert_color(panel, true));
-    /* Native theo BSP: 240×320, inverted, mirror_x=true. Landscape 90° theo
-       esp_lvgl_port từ base đó là swap_xy=true + mirror cả hai trục. */
-    ESP_ERROR_CHECK(esp_lcd_panel_swap_xy(panel, true));
-    ESP_ERROR_CHECK(esp_lcd_panel_mirror(panel, true, true));
+    ESP_ERROR_CHECK(esp_lcd_panel_invert_color(panel, BOARD_LCD_INVERT));
+    /* Hướng xoay: xem board_es3c28p.h. */
+    ESP_ERROR_CHECK(esp_lcd_panel_swap_xy(panel, BOARD_LCD_SWAP_XY));
+    ESP_ERROR_CHECK(esp_lcd_panel_mirror(panel, BOARD_LCD_MIRROR_X ^ flipped,
+                                         BOARD_LCD_MIRROR_Y ^ flipped));
     ESP_ERROR_CHECK(esp_lcd_panel_disp_on_off(panel, true));
 
     chunk = heap_caps_malloc(DISPLAY_W * CHUNK_ROWS * sizeof(uint16_t),
@@ -176,6 +177,21 @@ void display_selftest(void)
 
     ESP_LOGI(TAG, "selftest: 6 dải màu, viền 2px, 4 dấu góc trắng");
 }
+
+display_rotation_t display_rotation(void)
+{
+    return (display_rotation_t){BOARD_LCD_SWAP_XY, BOARD_LCD_MIRROR_X ^ flipped,
+                                BOARD_LCD_MIRROR_Y ^ flipped};
+}
+
+void display_set_flipped(bool on)
+{
+    flipped = on;
+    if (panel)
+        esp_lcd_panel_mirror(panel, BOARD_LCD_MIRROR_X ^ flipped, BOARD_LCD_MIRROR_Y ^ flipped);
+}
+
+bool display_flipped(void) { return flipped; }
 
 esp_lcd_panel_io_handle_t display_io(void) { return panel_io; }
 esp_lcd_panel_handle_t display_panel(void) { return panel; }

@@ -4,6 +4,7 @@
 #include <stdint.h>
 
 /* Dim màn hình (§7):
+ *   - "Tối" = đèn nền SAVER_PERCENT + màn chờ đồng hồ (ui_saver), không tắt hẳn.
  *   - Không tự tối trước phiên navigation đầu tiên.
  *   - Đã có nav: mốc idle = max(last_nav_us, last_activity_us); dim khi quá
  *     dim_idle phút. Tương tác người dùng hợp lệ cập nhật activity nên

@@ -20,7 +20,8 @@ bool hud_turn_known(int turn)
 
 bool hud_alert_known(int alert)
 {
-    return alert > HUD_ALERT_NONE && alert < HUD_ALERT_KNOWN_MAX;
+    return (alert > HUD_ALERT_NONE && alert < HUD_ALERT_KNOWN_MAX)
+        || alert == HUD_ALERT_NARROW_BRIDGE;
 }
 
 int hud_remaining_metres(const hud_state_t *state)

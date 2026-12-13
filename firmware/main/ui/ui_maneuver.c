@@ -174,9 +174,11 @@ lv_obj_t *ui_maneuver_create(lv_obj_t *parent)
     lv_obj_add_flag(canvas, LV_OBJ_FLAG_HIDDEN);
     uint32_t stride = lv_draw_buf_width_to_stride(UI_MANEUVER_SIZE, LV_COLOR_FORMAT_RGB565);
     uint32_t size = stride * UI_MANEUVER_SIZE;
-    void *pixels = heap_caps_malloc(size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-    /* Thiếu PSRAM thì chỉ mất hình vector: ui_maneuver_draw trả false và bên
-       gọi quay về glyph font như trước. */
+    /* 8 KB: ưu tiên PSRAM, board không PSRAM (CYD) lấy SRAM trong. Thiếu cả
+       hai thì chỉ mất hình vector: ui_maneuver_draw trả false và bên gọi
+       quay về glyph font như trước. */
+    void *pixels = heap_caps_malloc_prefer(size, 2, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT,
+                                           MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
     if (!pixels) return canvas;
     lv_draw_buf_init(&maneuver_buf, UI_MANEUVER_SIZE, UI_MANEUVER_SIZE,
                      LV_COLOR_FORMAT_RGB565, stride, pixels, size);

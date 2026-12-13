@@ -33,6 +33,10 @@ bool bg_store_has_custom(void);
 /* Đọc ảnh vào dst (BG_W*BG_H uint16_t). false nếu không có/hỏng. */
 bool bg_store_load(uint16_t *dst);
 
+/* Map thẳng vùng pixel trong flash (board không có PSRAM), map cố định nên
+ * con trỏ luôn dùng được. Trả NULL nếu chưa có ảnh hoặc ảnh hỏng (CRC sai). */
+const uint16_t *bg_store_map(void);
+
 /* Task NimBLE: 1 lần ghi BLE. Giải mã + ghi flash chạy ở task riêng. */
 typedef void (*bg_store_reply_cb_t)(const char *msg);
 void bg_store_feed(const uint8_t *data, size_t length, bg_store_reply_cb_t reply);

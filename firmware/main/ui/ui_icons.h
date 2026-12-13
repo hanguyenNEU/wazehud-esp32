@@ -122,6 +122,7 @@ static inline const char *ui_alert_icon(int alert)
     case HUD_ALERT_CAR_NO_LEFT_TURN: return ICO_LEFT;
     case HUD_ALERT_CAR_NO_RIGHT_TURN: return ICO_RIGHT;
     case HUD_ALERT_CAR_NO_U_TURN: return ICO_UTURN_LEFT;
+    case HUD_ALERT_NARROW_BRIDGE: return ICO_WARNING;
     case HUD_ALERT_NONE:            return "";
     default:                        return ICO_WARNING;
     }
@@ -213,6 +214,7 @@ static inline const char *ui_alert_name(int alert)
     case HUD_ALERT_CAR_NO_LEFT_TURN: return "Ô tô: cấm rẽ trái";
     case HUD_ALERT_CAR_NO_RIGHT_TURN: return "Ô tô: cấm rẽ phải";
     case HUD_ALERT_CAR_NO_U_TURN: return "Ô tô: cấm quay đầu";
+    case HUD_ALERT_NARROW_BRIDGE: return "Cầu hẹp";
     case HUD_ALERT_NONE:            return "";
     default:                        return "Nguy hiểm";
     }

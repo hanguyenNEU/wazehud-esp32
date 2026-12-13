@@ -1,0 +1,39 @@
+# ESP32-2432S028R "Cheap Yellow Display" — ESP32-D0WD-V3, 4 MB flash, KHÔNG PSRAM.
+# IDF tự nạp file này SAU sdkconfig.defaults khi target là esp32, ghi đè các
+# giá trị của ES3C28P. Build:
+#   idf.py -B build_cyd -D SDKCONFIG=sdkconfig.cyd set-target esp32
+#   idf.py -B build_cyd -D SDKCONFIG=sdkconfig.cyd build flash monitor
+
+# --- Bluetooth: ESP32 có cả Classic, chỉ bật controller BLE ------------------
+CONFIG_BTDM_CTRL_MODE_BLE_ONLY=y
+CONFIG_BTDM_CTRL_MODE_BTDM=n
+CONFIG_BTDM_CTRL_BLE_MAX_CONN=2
+CONFIG_BT_NIMBLE_MEM_ALLOC_MODE_INTERNAL=y
+
+# --- Flash 4 MB, không PSRAM --------------------------------------------------
+# Flash của module chạy DIO (log ROM của bản gốc: mode:DOUT); QIO không chắc.
+CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y
+CONFIG_ESPTOOLPY_FLASHMODE_DIO=y
+CONFIG_ESPTOOLPY_FLASHFREQ_40M=y
+CONFIG_SPIRAM=n
+CONFIG_MBEDTLS_INTERNAL_MEM_ALLOC=y
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions_4mb.csv"
+
+# --- Console qua UART0 (chip CH340 trên board) --------------------------------
+CONFIG_ESP_CONSOLE_UART_DEFAULT=y
+CONFIG_ESPTOOLPY_MONITOR_BAUD=115200
+
+# --- Tiết kiệm SRAM trong -----------------------------------------------------
+# Không còn PSRAM gánh WiFi/LWIP/NimBLE: giảm buffer WiFi về mức vẫn đủ cho
+# NTP, cấu hình qua SoftAP và tải ảnh nền.
+CONFIG_ESP_WIFI_STATIC_RX_BUFFER_NUM=6
+CONFIG_ESP_WIFI_DYNAMIC_RX_BUFFER_NUM=16
+CONFIG_ESP_WIFI_DYNAMIC_TX_BUFFER_NUM=16
+CONFIG_ESP_WIFI_AMPDU_TX_ENABLED=n
+CONFIG_ESP_WIFI_AMPDU_RX_ENABLED=n
+# Không có vùng OTA thứ hai — rollback vô nghĩa.
+CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=n
+# LVGL cấp phát từ heap của IDF thay vì pool tĩnh 64 KB trong .bss: DRAM tĩnh
+# của ESP32 không đủ chỗ, còn heap gom được cả các vùng rời rạc.
+CONFIG_LV_USE_BUILTIN_MALLOC=n
+CONFIG_LV_USE_CLIB_MALLOC=y

@@ -3,6 +3,9 @@
 #include "display.h"
 
 static int backlight_percent = 80;
+/* Hết "Tắt màn": KHÔNG tắt hẳn đèn nền — để rất tối kèm màn chờ đồng hồ
+   (ui_saver), nhìn là biết HUD còn nguồn (OBD lỗi cấp nguồn → hao ắc quy). */
+#define SAVER_PERCENT 6
 static int dim_idle_min = 5;
 static int mode_min_percent; /* 0 = không ép */
 static bool screen_dimmed;
@@ -36,7 +39,7 @@ void screen_power_tick(int64_t now_us, int64_t last_nav_us, int64_t last_activit
                     && (now_us - anchor) / 1000000 > (int64_t)dim_idle_min * 60;
         if (idle != screen_dimmed) {
             screen_dimmed = idle;
-            display_set_backlight(idle ? 0 : effective_brightness());
+            display_set_backlight(idle ? SAVER_PERCENT : effective_brightness());
         }
     } else if (screen_dimmed) {
         screen_dimmed = false;

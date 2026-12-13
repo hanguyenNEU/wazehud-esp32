@@ -59,3 +59,7 @@ void ui_set_local_hour(int hour);
 
 /* Dùng cho màn chờ khi không dẫn đường và Waze không cung cấp tên đường. */
 void ui_set_local_datetime(int hour, int minute, int wday, int mday, int month, int year);
+
+/* Chuyến đang ghi (tweak Waze, bản tin trip "cur"). km < 0 = không có chuyến. Hiện ở dải dưới màn không dẫn đường; tự ẩn nếu quá 90 s
+   không nhận bản tin mới (tweak gửi lại mỗi 15–30 s khi đang ghi). */
+void ui_set_trip_live(float km, int mins);

@@ -5,7 +5,7 @@
 /* Phát 1 SoftAP riêng + phục vụ 1 trang HTML tại địa chỉ AP mặc định để
    người dùng điền SSID/mật khẩu WiFi từ trình duyệt điện thoại — thay cho
    bàn phím ảo trên màn cảm ứng nhỏ (không đáng tin cậy, xem lịch sử debug
-   trong ui/touch_es3c28p.c). Mirror theo đúng cách net/ota.c đã làm để phát
+   trong ui/touch_core.c). Mirror theo đúng cách net/ota.c đã làm để phát
    AP cho cập nhật firmware — cùng 1 kiểu SoftAP+httpd đã chạy tốt trên
    phần cứng này. */
 

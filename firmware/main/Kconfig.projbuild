@@ -1,5 +1,21 @@
 menu "HUD community"
 
+    choice HUD_BOARD
+        prompt "Board phần cứng"
+        default HUD_BOARD_CYD_2432S028 if IDF_TARGET_ESP32
+        default HUD_BOARD_ES3C28P
+        help
+            Chọn theo target: set-target esp32s3 → ES3C28P, esp32 → CYD.
+
+        config HUD_BOARD_ES3C28P
+            bool "LCDwiki ES3C28P (ESP32-S3, ILI9341 + FT6336G)"
+            depends on IDF_TARGET_ESP32S3
+
+        config HUD_BOARD_CYD_2432S028
+            bool "ESP32-2432S028R Cheap Yellow Display (ESP32, ILI9341 + XPT2046)"
+            depends on IDF_TARGET_ESP32
+    endchoice
+
     config HUD_OTA_MANIFEST_URL
         string "URL ota.json cho cập nhật qua Internet"
         default ""

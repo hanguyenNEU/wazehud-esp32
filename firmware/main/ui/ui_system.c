@@ -18,7 +18,7 @@ static lv_obj_t *cal_layer, *cal_dot, *cal_text;
 
 /* Màn hiệu chỉnh cảm ứng: chấm tròn tại (x,y) do CODE chọn (không phải do
    phép biến đổi toạ độ cảm ứng — lúc này phép biến đổi đó CHÍNH LÀ thứ đang
-   được đo), kèm 1 dòng hướng dẫn. Bên gọi (touch_es3c28p.c) tự đọc thẳng
+   được đo), kèm 1 dòng hướng dẫn. Bên gọi (touch_core.c) tự đọc thẳng
    thanh ghi I2C khi đang hiển thị màn này để lấy toạ độ thô ứng với đúng
    điểm (x,y) này, không đi qua LVGL indev/read_touch() — nhờ vậy việc hiệu
    chỉnh không phụ thuộc vào chính công thức nó đang tính ra. */

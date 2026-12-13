@@ -96,6 +96,7 @@ ALERTS = {
     11: "Đường sắt",
     12: "Trạm thu phí",
     13: "Xe dừng",
+    79: "Cầu hẹp",
 }
 
 
@@ -105,7 +106,7 @@ def turn_name(code: int) -> tuple[str, str]:
 
 
 def alert_name(code: int) -> str:
-    """Mã 10..74 chưa biết fallback về nguy hiểm chung (§4.2)."""
+    """Mã 10..74 (và ≠ 79) chưa biết fallback về nguy hiểm chung (§4.2)."""
     if code in ALERTS:
         return ALERTS[code]
     return f"Nguy hiểm (mã {code})"

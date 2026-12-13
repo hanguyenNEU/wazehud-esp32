@@ -13,6 +13,7 @@
 
 #include "hlp_ble.h"
 
+#include "esp_bt.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
@@ -39,7 +40,13 @@
 
 static const char *TAG = "hlp_ble";
 
-#define DEVICE_NAME "WazeHUD"
+/* Tên riêng mỗi bo để phân biệt khi có nhiều HUD quanh xe. Tweak WazeHUD tìm
+   theo service UUID nên đổi tên không ảnh hưởng kết nối. */
+#if defined(BOARD_CYD_2432S028)
+#define DEVICE_NAME "WazeHUD CYD"
+#else
+#define DEVICE_NAME "WazeHUD S3"
+#endif
 #define FIRMWARE    "0.1.0"
 #define WANT_RATE   4 /* BLE bị chặn ở 1..4 Hz (§2.5.3) */
 
@@ -386,17 +393,23 @@ static int gap_event(struct ble_gap_event *event, void *arg)
 
 static void advertise(void)
 {
+    /* Gói quảng bá tối đa 31 byte: cờ (3) + UUID128 (18) đã 21 byte, tên
+       "WazeHUD CYD" (13) không vừa nữa → tên đi trong scan response. */
+    struct ble_hs_adv_fields rsp = {0};
+    rsp.name = (uint8_t *)DEVICE_NAME;
+    rsp.name_len = strlen(DEVICE_NAME);
+    rsp.name_is_complete = 1;
+    int rc = ble_gap_adv_rsp_set_fields(&rsp);
+    if (rc != 0) ESP_LOGE(TAG, "không đặt được scan response: rc=%d", rc);
+
     struct ble_hs_adv_fields fields = {0};
     fields.flags = BLE_HS_ADV_F_DISC_GEN | BLE_HS_ADV_F_BREDR_UNSUP;
-    fields.name = (uint8_t *)DEVICE_NAME;
-    fields.name_len = strlen(DEVICE_NAME);
-    fields.name_is_complete = 1;
     /* Picker của Waze Mod tìm thiết bị BLE theo service UUID này. */
     fields.uuids128 = (ble_uuid128_t *)&SERVICE;
     fields.num_uuids128 = 1;
     fields.uuids128_is_complete = 1;
 
-    int rc = ble_gap_adv_set_fields(&fields);
+    rc = ble_gap_adv_set_fields(&fields);
     if (rc != 0) {
         ESP_LOGE(TAG, "không đặt được advertising fields: rc=%d", rc);
         return;
@@ -468,6 +481,11 @@ void hlp_ble_start(hlp_ble_state_cb_t on_state, void *user)
 
     hlp_rx_init(&receiver, on_line, NULL);
 
+#if CONFIG_IDF_TARGET_ESP32
+    /* ESP32 đời đầu có cả Bluetooth Classic nhưng controller chỉ chạy BLE —
+       trả vùng nhớ Classic (~30 KB SRAM trong) cho heap. Board không PSRAM. */
+    esp_bt_controller_mem_release(ESP_BT_MODE_CLASSIC_BT);
+#endif
     ESP_ERROR_CHECK(nimble_port_init());
     ble_svc_gap_init();
     ble_svc_gatt_init();

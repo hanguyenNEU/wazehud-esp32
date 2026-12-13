@@ -29,10 +29,13 @@ static void *update_user;
 static char update_status_text[64];
 static char update_button_text[32] = "Kiểm tra cập nhật";
 static bool update_busy;
+static ui_settings_flip_cb_t flip_action;
+static void *flip_user;
+static bool flip_state;
 
 /* Widgets sống */
 static lv_obj_t *bright_slider, *bright_value;
-static lv_obj_t *theme_btn, *layout_btn, *alerts_btn;
+static lv_obj_t *theme_btn, *layout_btn, *alerts_btn, *flip_btn;
 static lv_obj_t *dist_value, *dim_value;
 static lv_obj_t *save_status;
 static lv_obj_t *update_btn, *update_status;
@@ -240,6 +243,30 @@ static void step_dim_idle(lv_event_t *event)
     submit(HUD_CONFIG_FIELD_DIM_IDLE, &value);
 }
 
+static const char *flip_label(void)
+{
+    return flip_state ? "Xoay 180°" : "Bình thường";
+}
+
+static void toggle_flip(lv_event_t *event)
+{
+    (void)event;
+    ui_settings_set_flipped(!flip_state);
+    if (flip_action) flip_action(flip_state, flip_user);
+}
+
+void ui_settings_set_flip_handler(ui_settings_flip_cb_t cb, void *user)
+{
+    flip_action = cb;
+    flip_user = user;
+}
+
+void ui_settings_set_flipped(bool flipped)
+{
+    flip_state = flipped;
+    if (flip_btn) lv_label_set_text(lv_obj_get_child(flip_btn, 0), flip_label());
+}
+
 static void start_calibration(lv_event_t *event)
 {
     (void)event;
@@ -381,6 +408,11 @@ void ui_settings_page_enter(lv_obj_t *parent)
     lv_obj_set_style_text_align(dim_value, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_set_pos(dim_value, w - EDGE - 122, y + 5);
     small_button(content, "+1", w - EDGE - 50, y + 2, 50, step_dim_idle, (intptr_t)1);
+    y += row_h;
+
+    /* 7. Xoay màn 180° — đổi phía cổng USB khi gắn trên taplo. */
+    row_label(content, "Xoay màn", y + 5);
+    flip_btn = value_button(content, flip_label(), w - EDGE - 130, y, 110, toggle_flip);
     y += row_h + 4;
 
     /* Hiệu chỉnh cảm ứng + dòng kết quả lưu. */
@@ -413,6 +445,7 @@ void ui_settings_page_exit(void)
     theme_btn = NULL;
     layout_btn = NULL;
     alerts_btn = NULL;
+    flip_btn = NULL;
     dist_value = NULL;
     dim_value = NULL;
     save_status = NULL;
